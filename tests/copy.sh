@@ -1,0 +1,43 @@
+set -eu
+export PGUSER=test
+snapshot() {
+    psql -XAt -v ON_ERROR_STOP=1 -d "$1" <<'SQL'
+SELECT id, "project_id", balance FROM cashbox ORDER BY id;
+SELECT id, cashbox_id, author_id, amount, type FROM "transaction" ORDER BY id;
+SELECT id, "expenseId", "incomeId" FROM transfer ORDER BY id;
+SQL
+}
+
+case "$1" in
+restore)
+    snapshot holder_test > /tmp/before
+    test "$(wc -l < /tmp/before)" -ge 5
+    test "$(psql -XAt -d holder_test -c 'SELECT count(*) FROM transfer WHERE "expenseId" IS NOT NULL AND "incomeId" IS NOT NULL')" -ge 1
+    # Restore a complete current database and separately exercise adoption of legacy DDL.
+    pg_dump -Fc -d holder_test -f /backups/fixture.dump
+    createdb restored
+    pg_restore -e -d restored /backups/fixture.dump
+    createdb legacy
+    psql -v ON_ERROR_STOP=1 -d legacy -f /migrations/0001_baseline/migration.sql >/dev/null
+    psql -v ON_ERROR_STOP=1 -d legacy -f /checks/legacy-tags.sql
+    createdb -T legacy drift
+    psql -v ON_ERROR_STOP=1 -d drift -c 'ALTER TABLE cashbox ADD COLUMN unexpected integer'
+    ;;
+compare)
+    snapshot restored > /tmp/after
+    diff /tmp/before /tmp/after
+    cat /tmp/after
+    echo "T01.1 restored ledger matches"
+    ;;
+unchanged)
+    snapshot drift > /tmp/drift
+    snapshot legacy > /tmp/legacy
+    diff /tmp/drift /tmp/legacy
+    test "$(psql -XAt -d legacy -c 'SELECT count(*) FROM transaction_tag WHERE "legacyId"=1')" -eq 2
+    test "$(psql -XAt -d legacy -c 'SELECT count(*) FROM "transaction" t JOIN cashbox c ON c.id=t.cashbox_id JOIN transaction_tag g ON g.id=t.tag_id AND g."projectId"=c.project_id')" -eq 3
+    echo "T17 shared tag split, all links preserved"
+    test "$(psql -XAt -d drift -c "SELECT to_regclass('public._prisma_migrations') IS NULL")" = t
+    echo "T01.2 no history or ledger writes"
+    ;;
+*) exit 1 ;;
+esac

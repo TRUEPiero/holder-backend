@@ -23,7 +23,7 @@ scene.label('confirm_delete').step(async(ctx) => {
 scene.wait('choice').on('callback_query', async(ctx) => {
     await ctx.answerCallbackQuery()
     const choice = ctx.callbackQuery.data;
-    if(choice === 'create_cancel') {
+    if (choice !== 'del_confirm') {
         await render(ctx, {type: 'start'});
         ctx.scene.exit();
         return;

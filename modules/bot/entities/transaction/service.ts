@@ -5,7 +5,7 @@ import { MoneyTransfer } from "../../interfaces/money-transfer";
 import { TransactionTypes } from "../../types";
 
 type CreateData = {
-    amount: number,
+    amount: string | number,
     type: TransactionTypes,
     itemId?: number,
     description: string,
@@ -22,9 +22,15 @@ const transactionServiveTg: EntityService<'transaction'> & MoneyTransfer = {
     async getItem(ctx) {
         const id = ctx.session.transaction_id;
 
-        return this.baseService.getById(id)
+        const user = await userService.getById(ctx.session.user_id)
+        await container.projectService.authorize(ctx.session.project_id, user, 'transaction:read')
+        return this.baseService.getById(id, ctx.session.cashbox_id, ctx.session.project_id)
     },
-    getList(filter) {
+    async getList(filter, ctx) {
+        const user = await userService.getById(ctx.session.user_id)
+        await container.projectService.authorize(ctx.session.project_id, user, 'transaction:read')
+        await container.cashboxService.getById(ctx.session.cashbox_id, user, ctx.session.project_id)
+        filter.fieldFilter = { ...filter.fieldFilter, cashboxId: ctx.session.cashbox_id, cashbox: { projectId: ctx.session.project_id } }
         return this.baseService.getWithPagination(filter)
     },
     async create(ctx: BotContext) {
@@ -35,29 +41,25 @@ const transactionServiveTg: EntityService<'transaction'> & MoneyTransfer = {
     },
     async delete(ctx: BotContext) {
         const project_id = ctx.session.project_id
-        const cashbox_id = ctx.session.project_id;
+        const cashbox_id = ctx.session.cashbox_id;
         const transaction_id = ctx.session.transaction_id;
-        const user = await this.userService.getUser(ctx.session.user_id);
+        const user = await this.userService.getById(ctx.session.user_id);
 
-        return await transferService.cancelTransaction(transaction_id,user, cashbox_id, project_id);
+        return await transferService.cancelTransaction(transaction_id, user, cashbox_id, project_id, 'tg-cancel-' + transaction_id);
     },
     async moneyTransfer(ctx) {
         const createData: CreateData = ctx.session.entityData;
 
-        const user = await this.userService.getUser(ctx.session.user_id);
+        const user = await this.userService.getById(ctx.session.user_id);
         const projectId = ctx.session.project_id;
         const [current, linked] = this.getCorrectCashboxes(ctx, createData);
 
-        const request = {
-            to: linked!,
-            type: createData.type,
-            amount: createData.amount,
+        const key = ctx.update ? 'tg-' + ctx.from?.id + '-' + ctx.update.update_id : undefined
+        const data = { amount: createData.amount, description: createData.description }
+        if (linked !== undefined) {
+            return this.transferService.transferMoneyBetweenCashbox(projectId, current, { ...data, to: linked }, user, key)
         }
-        const method = createData.itemId
-            ? this.transferService.transferMoneyBetweenCashbox.bind(this.transferService)
-            : this.transferService.transferWithExternal.bind(this.transferService)
-
-        return await method(projectId, current!, request, user);
+        return this.transferService.transferWithExternal(projectId, current, { ...data, type: createData.type }, user, key)
     },
     getCorrectCashboxes(ctx, data) {
         const type = data.type;

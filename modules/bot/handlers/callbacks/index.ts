@@ -58,24 +58,23 @@ composer.callbackQuery(/^(project|cashbox)_rename$/, async(ctx) => {
     await ctx.answerCallbackQuery();
 })
 
-composer.callbackQuery(/^(project|cashbox|transaction|member)_delete$/, async(ctx) => {
+composer.callbackQuery(/^(project|cashbox|transaction)_delete$/, async(ctx) => {
     await ctx.scenes.enter('deleteEntity'); 
     await ctx.answerCallbackQuery();
 })
 
 composer.callbackQuery(/^cashbox_transaction_(income|expense)$/, async(ctx) => {
-    ctx.scenes.enter('moneyTransfer');
-    ctx.answerCallbackQuery();
+    await ctx.scenes.enter('moneyTransfer');
+    await ctx.answerCallbackQuery();
 })
 
-composer.callbackQuery(/^(project|cashbox)_setting_(\d+)$/, async(ctx) => {
-    ctx.scenes.enter('editSetting');
-    ctx.answerCallbackQuery();
+composer.callbackQuery(/^(member_set_role|member_delete|transaction_repeat|user_settings|(project|cashbox)_setting_\d+)$/, async ctx => {
+    await ctx.answerCallbackQuery({ text: 'Действие недоступно. Откройте меню заново.' })
 })
 
 composer.callbackQuery(/^member_invite$/, async(ctx) => {
-    ctx.scenes.enter('inviteMember');
-    ctx.answerCallbackQuery();
+    await ctx.scenes.enter('inviteMember');
+    await ctx.answerCallbackQuery();
 })
 
 composer.callbackQuery(/^back$/, async(ctx) => {

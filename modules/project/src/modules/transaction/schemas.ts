@@ -13,6 +13,9 @@ export const schema = {
             ...errorSchema
         },
         query: t.Partial(t.Object({
+            paged: t.BooleanString(),
+            cursor: t.String({ minLength: 1, maxLength: 512 }),
+            limit: t.Integer({ minimum: 1 }),
             tag: t.Number(),
             start: t.Date(),
             end: t.Date()
@@ -47,7 +50,7 @@ export const schema = {
         }),
         body: t.Object({
             to: t.Number(),
-            amount: t.Number(),
+            amount: t.Union([t.Number(), t.String({ maxLength: 100 })]),
             tag: t.Optional(Tag),
             description: t.Optional(t.String())
         }),
@@ -66,7 +69,7 @@ export const schema = {
             cid: t.Number()
         }),
         body: t.Object({
-            amount: t.Number(),
+            amount: t.Union([t.Number(), t.String({ maxLength: 100 })]),
             type: TypesUnion,
             tag: t.Optional(Tag),
             description: t.Optional(t.String())

@@ -1,26 +1,21 @@
 type EntityParams = {
     id: number;
+    sessionVersion: number;
     name: string;
     password: string;
     status: string;
     email: string;
     telegram: string;
     telegramId: string;
+    settings: any[];
 }
 
 type UpdateData = {
     name?: string,
-    telegram?: string,
-    telegramId?: string,
     password?: string
 }
 
-type UpdateDataRepo = {
-    name: string,
-    telegram: string,
-    telegramId: string,
-    password: string
-}
+type UpdateDataRepo = { name?: string, password?: string, sessionVersion?: { increment: number } }
 
 type CreateData = {
     name: string,

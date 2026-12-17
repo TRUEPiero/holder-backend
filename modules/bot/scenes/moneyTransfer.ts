@@ -1,8 +1,9 @@
+import { Money } from '../../project/src/modules/cashbox/entities/Money'
 import { InlineKeyboard } from "grammy";
 import { Scene } from "grammy-scenes";
 import { BotContext } from "../core/context";
 import { CommonKeyboard } from "../keyboards/common";
-import { render, renderListForChoice } from "../lib/render";
+import { render } from "../lib/render";
 import { Step, TransactionTypes } from "../types";
 import { MoneyTransfer } from "../interfaces/money-transfer";
 import { EntityService } from "../interfaces/entity.service";
@@ -43,10 +44,14 @@ scene.label('choice_cashbox').step(async(ctx) => {
     const page = ctx.session.entityData.page ?? 1;
     const cashboxId = ctx.session.cashbox_id;
 
-    await ctx.editMessageText('Выберите счет', {
-        reply_markup: (await renderListForChoice(ctx, page, cashboxId))
-            .append(CommonKeyboard.cancelCreate())
-    })
+    const step: Step = {
+        entity: 'cashbox',
+        type: 'listForChoice',
+        id: page,
+        currentId: cashboxId
+    }
+
+    await render(ctx, step);
 })
 
 scene.wait('wait_cashbox').on(['callback_query'], async(ctx) => {
@@ -131,18 +136,17 @@ scene.wait('wait_amount').on(['message:text', 'callback_query'], async(ctx) => {
     const exit = await responseToCancel(ctx, choice);
     if(exit) return;
     
-    const amount = Number(ctx.message?.text);
-
-    if(!amount) {
-        ctx.scene.goto('enter_amount');
+    try {
+        ctx.session.entityData.amount = new Money((ctx.message?.text ?? '').trim().replace(',', '.')).get().toFixed()
+    } catch {
+        ctx.scene.goto('enter_amount')
+        return
     }
-
-    ctx.session.entityData.amount = amount;
     ctx.scene.resume();
 })
 
 scene.label('create_transfer').step(async(ctx) => {
-    const service = EntityServiceFactory.create('transaction') as EntityService<'transaction'> & MoneyTransfer;;
+    const service = EntityServiceFactory.create('transaction') as EntityService<'transaction'> & MoneyTransfer;
 
     try {
         const res = await service.moneyTransfer(ctx);

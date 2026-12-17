@@ -6,7 +6,7 @@ export const schema = {
     register: {
         body: t.Object({
             name: t.String(),
-            email: t.String(),
+            email: t.String({ format: 'email', maxLength: 254 }),
             password: t.String(),
             verify_code: t.String()
         }),
@@ -21,7 +21,7 @@ export const schema = {
     },
     sendVerify: {
         body: t.Object({
-            email: t.String(),
+            email: t.String({ format: 'email', maxLength: 254 }),
         }),
         detail: {
             description: 'Регистрация',
@@ -34,7 +34,7 @@ export const schema = {
     },
     checkVerify: {
         body: t.Object({
-            email: t.String(),
+            email: t.String({ format: 'email', maxLength: 254 }),
             verify_code: t.String()
         }),
         detail: {
@@ -44,7 +44,7 @@ export const schema = {
         response: {
             200: t.Object({
                 data: t.Object({
-                    email: t.String(),
+                    email: t.String({ format: 'email', maxLength: 254 }),
                     verifyToken: t.String()
                 })
             }),

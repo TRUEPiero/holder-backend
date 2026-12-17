@@ -3,18 +3,18 @@ import { UserEntity } from "../../../../user/src/modules/user/entities/User";
 import { ProjectRepository } from "./repositories/project";
 import { SettingsOwner } from "../../interfaces/SettingsOwner";
 import { SettingTargets } from "@shared-types/index";
-import { CasheService } from "@services/CasheService";
+import { CacheService } from "@services/CacheService";
 import { ProjectEntity } from "./entities/Project";
 import { InvalidFieldError, NotCreatedError, NotDeletedError, NotFoundError, NotUpdatedError } from "@common/errors";
 import { authorizeMode, ProjectPermission, ProjectPolicy } from "../../policies/project.policy";
 import { CRUD } from "../../interfaces/Crud";
-import { EntityParams, PaginationResult } from "./types";
+import { PaginationResult } from "./types";
 
 export class ProjectService extends CRUD implements SettingsOwner{
 
     constructor(
         private repo: ProjectRepository,
-        private cashe: CasheService
+        private cache: CacheService
     ) {
         super()
     }
@@ -32,24 +32,13 @@ export class ProjectService extends CRUD implements SettingsOwner{
         return project;
     }
 
-    public async getById(id: number): Promise<ProjectEntity> {
-        if(!id) throw new InvalidFieldError('ID');
-
-        let project: ProjectEntity | null = null;
-        
-        const cashed: EntityParams | null = await this.cashe.get(`project:${id}`)
-        if(cashed) {
-            project = new ProjectEntity(cashed);
-        } else {
-            const dbProject = await this.repo.findDetailed(id);
-            if (!dbProject) throw new NotFoundError('PROJECT');
-
-            project = dbProject;
-
-            await this.cashe.set(`project:${id}`, project)
-        }
-
-        return project;
+    public async getById(id: number, actor?: UserEntity): Promise<ProjectEntity> {
+        if (!id) throw new InvalidFieldError('ID')
+        // Cached membership cannot authorize a request after role revocation.
+        const project = await this.repo.findDetailed(id)
+        if (!project) throw new NotFoundError('PROJECT')
+        if (actor) ProjectPolicy.authorize(project, actor, 'settings:read')
+        return project
     }
 
     public async getByUser(user: UserEntity, page: number = 1, limit: number = 20) {
@@ -59,12 +48,12 @@ export class ProjectService extends CRUD implements SettingsOwner{
                 {ownerId: userId},
                 {members: {
                     some: {
-                        userId
+                        userId, isDeleted: false
                     }
                 }}
             ]
         };
-        const include = { cashboxes: true };
+        const include = { cashboxes: { where: { archivedAt: null } } };
 
         const params: PaginationParam = {
             page,
@@ -104,7 +93,7 @@ export class ProjectService extends CRUD implements SettingsOwner{
         const res = await this.repo.update(id, updated);
         if(!res) throw new NotUpdatedError('PROJECT');
 
-        await this.cashe.del(`project:${id}`)
+        await this.cache.del(`project:${id}`)
 
         return res
     }
@@ -115,7 +104,7 @@ export class ProjectService extends CRUD implements SettingsOwner{
         const deleted = await this.repo.delete(id);
         if(!deleted) throw new NotDeletedError('PROJECT');
 
-        await this.cashe.del(`project:${id}`)
+        await this.cache.del(`project:${id}`)
 
         return deleted;
     }

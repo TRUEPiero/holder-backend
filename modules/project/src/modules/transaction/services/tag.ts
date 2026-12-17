@@ -19,6 +19,7 @@ export class TransactionTagService {
         await this.projectService.authorize(projectId, user, 'transaction:read');
         
         const fields = {
+            projectId,
             transactions: {
                 some: {
                     AND: [
@@ -31,7 +32,7 @@ export class TransactionTagService {
             }
         };
 
-        const include = {transactions: true};
+        const include = {transactions: { where: {cashboxId} }};
 
         const finded = await this.repo.findByFields(fields, include);
 

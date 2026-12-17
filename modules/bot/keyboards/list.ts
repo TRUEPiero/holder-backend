@@ -9,15 +9,14 @@ export class ItemsKeyboard {
         const prevPage: number | null = currentPage > 1 ? currentPage - 1: null;
         const nextPage: number | null = hasNextPage ? currentPage + 1 : null
 
-        return new InlineKeyboard()
-            .text(prevPage ? `<< ${prevPage}` : " ", `${object}_page_${prevPage}`)
-            .text(`${currentPage}/${totalPages}`, 'ignore')
-            .text(nextPage ? `${nextPage} >>` : " ", `${object}_page_${nextPage}`)
-
+        const keyboard = new InlineKeyboard()
+        if (prevPage) keyboard.text('<< ' + prevPage, object + '_page_' + prevPage)
+        if (nextPage) keyboard.text(nextPage + ' >>', object + '_page_' + nextPage)
+        return keyboard
     }
 
     static async entityList(entity: EntityType, data: any, flags: EntityListFlags = {}) {
-        const { withBackButton = true, isMember = false, create = false } = flags;
+        const { withBackButton = true, isMember = false, create = false, isChoice = false } = flags;
 
         const keyboard = new InlineKeyboard();
 
@@ -35,6 +34,7 @@ export class ItemsKeyboard {
         }
         if(create) keyboard.append(CommonKeyboard.create(entity));
         if (withBackButton) keyboard.append(CommonKeyboard.back());
+        if (isChoice) keyboard.append(CommonKeyboard.cancelCreate());
 
         return InlineKeyboard.from(keyboard)
     }

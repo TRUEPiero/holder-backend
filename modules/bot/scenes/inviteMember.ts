@@ -33,9 +33,10 @@ scene.wait('wait_username').on(['message:text', 'callback_query'], async(ctx) =>
         return;
     }
 
-    const username = ctx.message?.text;
+    const username = ctx.message?.text?.trim().replace(/^@/, '');
     if(!username) {
-        scene.goto('enter_username')
+        ctx.scene.goto('enter_username')
+        return
     }  
     
     ctx.session.entityData.username = username;
@@ -48,12 +49,16 @@ scene.label('add_member').step(async(ctx) => {
 
     try{     
         const item = await service.create(ctx)
-        if(!item) throw new Error("MEMBER_NOT_CREATED");
+        if (!item) {
+            await ctx.reply('Пользователь не найден.')
+            ctx.scene.exit()
+            return
+        }
 
         const step: Step = {
             entity: createData.entity,
             type: 'item',
-            id: item.id
+            id: item.getId()
         }
         
         await render(ctx, step, true);

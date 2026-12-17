@@ -1,10 +1,13 @@
-import {Bot, session} from 'grammy';
+import { dialogStore, dialogKey } from './dialogs'
+import { container } from '../../containers'
+import {Bot, session, type ApiClientOptions} from 'grammy';
 import { BotService } from '../services/bot.service';
 import { errorHandler } from './error-handler';
 import { BotContext } from './context';
 import { setupHandlers } from '../handlers';
 import { scenes } from '../scenes/scenes';
 import { Step } from '../types';
+import { i18n } from './i18n';
 
 export async function startBot() {
     const token = process.env.BOT_TOKEN;
@@ -13,20 +16,36 @@ export async function startBot() {
     throw new Error('BOT_TOKEN is not defined');
     }
 
-    const bot = new Bot<BotContext>(token);
+    const bot = createBot(token)
+    BotService.init(bot)
+    void bot.start().catch(() => console.error('[Bot] polling failed'))
+}
+
+export function createBot(token: string, client?: ApiClientOptions) {
+    const bot = new Bot<BotContext>(token, { client });
 
     bot.use(session({
+        storage: dialogStore(),
+        getSessionKey: ctx => dialogKey(ctx.chat?.id, ctx.from?.id),
         initial: () => ({
             history: [] as Step[],
+            user_id: 0, project_id: 0, cashbox_id: 0, transaction_id: 0, member_id: 0, entityData: {}
         })
     }))
+    bot.use(async (ctx, next) => {
+        if (ctx.chat?.type !== 'private' || !ctx.from) return
+        if (ctx.hasCommand('start')) return next()
+        const user = await container.userService.getTelegramUser({ telegramId: String(ctx.from.id) })
+        if (!user || user.getId() !== ctx.session.user_id) return
+        return next()
+    })
+    bot.use(i18n);
     bot.use(scenes.manager());
     bot.use(scenes);
+
 
     bot.catch(errorHandler);
     setupHandlers(bot);
 
-    BotService.init(bot);
-
-    bot.start();
+    return bot
 }

@@ -14,7 +14,7 @@ export class CommonKeyboard {
     static confirmDelete() {
         return new InlineKeyboard()
             .text('Удалить', 'del_confirm')
-            .text('Отемна', 'cancel')
+            .text('Отмена', 'cancel')
     }
 
     static create(entity: string) {
@@ -25,7 +25,7 @@ export class CommonKeyboard {
 
     static cancelCreate() {
         return new InlineKeyboard()
-            .text('Отемна', 'create_cancel')
+            .text('Отмена', 'create_cancel')
             .row()
     }
 

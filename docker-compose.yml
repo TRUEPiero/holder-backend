@@ -13,13 +13,43 @@ services:
       - /app/node_modules
     environment:
       - DATABASE_URL=${DATABASE_URL:?lost DATABASE_URL variable}
-    command: sh -c "bun run prisma:push && bun run --watch dev"
+      - SMTP_HOST=${SMTP_HOST:-mailpit}
+      - SMTP_PORT=${SMTP_PORT:-1025}
+      - SMTP_SECURE=${SMTP_SECURE:-false}
+      - SMTP_FROM=${SMTP_FROM:-holder@example.test}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - HISTORY_SIZE=${HISTORY_SIZE:-50}
+      - HISTORY_MAX=${HISTORY_MAX:-200}
+      - DIALOG_TTL_SECONDS=${DIALOG_TTL_SECONDS:-86400}
+      - SCHEDULE_REFRESH_SECONDS=${SCHEDULE_REFRESH_SECONDS:-60}
+      - JOB_ATTEMPTS=${JOB_ATTEMPTS:-3}
+      - JOB_LEASE_SECONDS=${JOB_LEASE_SECONDS:-120}
+      - LEDGER_KEY_DAYS=${LEDGER_KEY_DAYS:-7}
+      - DELIVERY_ATTEMPTS=${DELIVERY_ATTEMPTS:-5}
+      - REGISTER_TTL_SECONDS=${REGISTER_TTL_SECONDS:-600}
+      - RESET_TTL_SECONDS=${RESET_TTL_SECONDS:-600}
+      - INVITE_TTL_SECONDS=${INVITE_TTL_SECONDS:-86400}
+      - TELEGRAM_LINK_TTL_SECONDS=${TELEGRAM_LINK_TTL_SECONDS:-300}
+      - VERIFY_ATTEMPTS=${VERIFY_ATTEMPTS:-5}
+      - RESEND_SECONDS=${RESEND_SECONDS:-60}
+      - SEND_LIMIT_HOUR=${SEND_LIMIT_HOUR:-5}
+      - SOURCE_LIMIT_HOUR=${SOURCE_LIMIT_HOUR:-60}
+    command: sh -ec "bun run prisma:generate && bun run prisma:deploy && exec bun run dev"
     depends_on:
+      - mailpit
       - postgres
       - redis
     networks:
       - local
       - web
+
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks: [local]
+    mem_limit: 96m
 
   postgres:
     image: postgres:15

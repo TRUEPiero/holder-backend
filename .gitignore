@@ -45,3 +45,4 @@ package-lock.json
 
 prisma-client
 prisma/*.db
+/backups/

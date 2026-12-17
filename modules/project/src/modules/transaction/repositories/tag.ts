@@ -1,6 +1,6 @@
 import { BaseService } from "@services/BaseService";
 import { TransactionTagEntity } from "../entities/Tag";
-import { TransactionTag } from "../types";
+import { TransactionTag } from "@prisma/client";
 
 export class TransactionTagRepository {
     constructor(
@@ -9,6 +9,7 @@ export class TransactionTagRepository {
 
     public async findByProject(projectId: number) {
         const filter = {
+            projectId,
             transactions: {
                 some: {
                     cashbox: {
@@ -22,7 +23,7 @@ export class TransactionTagRepository {
         return data.map((t: TransactionTag) => new TransactionTagEntity(t))
     }
 
-    public async findByFields(fields: any, include?: any) {
+    public async findByFields(fields: import('@prisma/client').Prisma.TransactionTagWhereInput, include?: import('@prisma/client').Prisma.TransactionTagInclude) {
         const data = await this.base.getByFields(fields, include);
         return data.map((t: TransactionTag) => new TransactionTagEntity(t))
     }

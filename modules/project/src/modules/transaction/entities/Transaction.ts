@@ -1,19 +1,17 @@
 import { Entity } from "../../../interfaces/Entity";
-import { TransactionTypes } from "../types";
+import { Transaction, TransactionTypes } from "../types";
 
 export class TransactionEntity extends Entity {
-    private amount: number;
+    private amount: Transaction['amount'];
     private description: string;
     private type: TransactionTypes;
-    private tagId: number;
-    private tag: any;
+    private tagId: number | null;
+    private tag: Exclude<Transaction['tag'], undefined>;
     private authorId: number;
-    private author: any;
     private cashboxId: number;
-    private cashbox: any;
     private createdAt: Date;
 
-    constructor(params: any) {
+    constructor(params: Transaction) {
         super(params)
         this.amount = params.amount;
         this.description = params.description || '';
@@ -21,9 +19,7 @@ export class TransactionEntity extends Entity {
         this.tagId = params.tagId;
         this.tag = params.tag || null;
         this.authorId = params.authorId;
-        this.author = params.author || {};
         this.cashboxId = params.cashboxId;
-        this.cashbox = params.cashbox || {};
         this.createdAt = params.createdAt;
     }
 
@@ -53,8 +49,8 @@ export class TransactionEntity extends Entity {
             type: this.type,
             tagId: this.tagId,
             tag: this.tag,
-            author: this.author,
-            cashbox: this.cashbox,
+            author: {},
+            cashbox: {},
             createdAt: this.createdAt,
         }
     }

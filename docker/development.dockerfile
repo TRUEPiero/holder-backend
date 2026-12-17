@@ -1,4 +1,4 @@
-FROM oven/bun:latest
+FROM oven/bun:1.4.5
 
 RUN apt-get update -y && apt-get install -y openssl
 
@@ -9,7 +9,7 @@ COPY bun.lock bun.lock
 
 # COPY .env.dev .env
 
-RUN bun install
+RUN bun install --frozen-lockfile
 
 COPY src ./src/
 COPY modules ./modules/

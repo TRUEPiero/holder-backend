@@ -4,7 +4,7 @@ import { CashboxRepository } from "../repositories/cashbox";
 import { SettingsOwner } from "../../../interfaces/SettingsOwner";
 import { SettingTargets } from "@shared-types/index";
 import { InvalidFieldError, NotCreatedError, NotDeletedError, NotFoundError, NotUpdatedError } from "@common/errors";
-import { CasheService } from "@services/CasheService";
+import { CacheService } from "@services/CacheService";
 import { UserEntity } from "../../../../../user/src/modules/user/entities/User";
 import { CRUD } from "../../../interfaces/Crud";
 
@@ -13,7 +13,7 @@ export class CashboxService extends CRUD implements SettingsOwner{
     constructor(
         private repo: CashboxRepository,
         private projectService: ProjectService,
-        private cashe: CasheService
+        private cache: CacheService
     ) {
         super()
     }
@@ -52,7 +52,7 @@ export class CashboxService extends CRUD implements SettingsOwner{
         const created = await this.repo.create(createData);
         if(!created) throw new NotCreatedError("CASHBOX")
 
-        await this.cashe.del(`project:${projectId}`);
+        await this.cache.del(`project:${projectId}`);
 
         return created;
     }
@@ -66,7 +66,7 @@ export class CashboxService extends CRUD implements SettingsOwner{
         const res = await this.repo.update(id, updated);
         if(!res) throw new NotUpdatedError("CASHBOX")
         
-        await this.cashe.del(`project:${projectId}`);
+        await this.cache.del(`project:${projectId}`);
         
         return res;
     }
@@ -78,7 +78,7 @@ export class CashboxService extends CRUD implements SettingsOwner{
         const deleted = await this.repo.delete(id);
         if(!deleted) throw new NotDeletedError("CASHBOX")
         
-        await this.cashe.del(`project:${projectId}`);
+        await this.cache.del(`project:${projectId}`);
         
         return deleted;
     }

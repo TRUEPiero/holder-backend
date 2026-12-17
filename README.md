@@ -1,15 +1,67 @@
-# Elysia with Bun runtime
+# Holder Backend
 
-## Getting Started
-To get started with this template, simply paste this command into your terminal:
-```bash
-bun create elysia ./elysia-example
+API и Telegram-бот для совместного учёта средств. Стек — Bun 1.4.5, Elysia, Prisma, PostgreSQL 15 и Redis 8. Фронтенд запускается отдельно. Контракт HTTP доступен в [Swagger](http://localhost:3000/swagger).
+
+## Локальный запуск
+
+Нужны Docker с Compose v2 и свободные порты 3000, 5432, 6379, 8025. Используйте доверенную локальную сеть, поскольку Compose публикует порты PostgreSQL и Redis. Для команд на хосте установите Bun 1.4.5.
+
+1. В корне создайте локальный `.env.dev` для Compose и `.env` для Bun в смонтированном каталоге. При первом запуске можно использовать одинаковое содержимое. Не перезаписывайте существующие файлы. Подставьте свои значения вместо маркеров, используйте отдельные случайные секреты и URL-кодирование пароля в URL. Не коммитьте файлы окружения.
+2. Для нового стенда используйте следующие параметры. Оставьте токен пустым для работы без Telegram. Для тестирования с настоящим ботом нужен отдельный токен и один процесс polling.
+
+```dotenv
+POSTGRES_USER=holder
+POSTGRES_PASSWORD=<пароль>
+POSTGRES_DB=holder
+DATABASE_URL=postgresql://holder:<пароль>@postgres:5432/holder
+REDIS_URL=redis://redis:6379
+SERVER_PORT=3000
+JWT_SECRET=<длинный случайный ключ>
+BOT_TOKEN=
+SMTP_HOST=mailpit
+SMTP_PORT=1025
+SMTP_SECURE=false
+SMTP_FROM=holder@example.test
 ```
 
-## Development
-To start the development server run:
-```bash
-bun run dev
+3. Запустите службы из корня проекта. На первом запуске дождитесь готовности БД и завершения миграций перед инициализацией справочников.
+
+```sh
+docker compose -p holder-dev --env-file .env.dev config --quiet
+docker compose -p holder-dev --env-file .env.dev up -d --build
+docker compose -p holder-dev --env-file .env.dev logs --tail 30 holder_backend
+curl -f http://localhost:3000/health/live
+curl -f http://localhost:3000/health/ready
+docker compose -p holder-dev --env-file .env.dev exec holder_backend bun run migrate:all
 ```
 
-Open http://localhost:3000/ with your browser to see the result.
+Если отсутствует переменная Compose, первая команда назовёт её. Для ошибки `SERVER_PORT is not defined` проверьте `.env` в корне. Переменные из блока environment имеют приоритет. При недоступности БД во время запуска дождитесь готовности служб и повторите `up -d`. После старта live возвращает 200, ready проверяет PostgreSQL и Redis с тайм-аутом 2 с и возвращает 503 при отказе. Не публикуйте полный вывод конфигурации.
+
+Почта локально остаётся в [Mailpit](http://localhost:8025). Для SMTP Яндекса задайте `SMTP_HOST=smtp.yandex.ru`, `SMTP_PORT=465`, `SMTP_SECURE=true`, адрес отправителя в `SMTP_FROM` и `SMTP_USER`, пароль приложения в `SMTP_PASSWORD` через хранилище секретов. Не используйте боевые реквизиты в тестах.
+
+## Данные и обновление
+
+Штатный запуск генерирует Prisma Client и выполняет `bun run prisma:deploy`. Перед обновлением остановите запись, сохраните дамп PostgreSQL в формате pg_dump -Fc и проверьте восстановление в отдельной БД. При расхождении схемы или истории остановите выпуск и выясните причину. Не применяйте reset, db push или удаление томов к рабочим данным. При сбое оставьте исходную БД и дамп, восстановите копию, сверьте остатки, операции, связи и записи после снимка до переключения. Для обычной остановки используйте `docker compose -p holder-dev --env-file .env.dev stop`.
+
+Команда `migrate:all` добавляет недостающие справочники, роли и расписания. Существующие значения сохраняются. Предупреждение о проектных ключах number и string означает, что требуется ручная проверка их использования. Для демонстрационного пользователя предусмотрена отдельная `bun run seed:demo` только на стенде разработки с NODE_ENV=development и DEMO_PASSWORD от 16 символов.
+
+## Контракты
+
+- Проект ограничивает доступ к счетам, участникам, операциям и тегам. API и бот проверяют текущие права. Приглашение привязано к проекту и адресу. Одноразовые коды имеют срок и лимит попыток. Сброс пароля отзывает сессии, Telegram привязывается через одноразовую ссылку.
+- Передавайте точные суммы десятичной строкой. Для безопасного повтора платежа отправляйте один и тот же Idempotency-Key и тело. Изменение команды с тем же ключом возвращает 409. Без ключа повтор может создать новую операцию. Перевод и отмена атомарны, архив сохраняет историю.
+- Внутренние переводы меняют остатки, в обороты и расход бюджета не входят. Отмена уменьшает исходную категорию в периоде отмены. Границы периода включены. Контроль остатка работает и без бюджета.
+- GET `/project/:pid/cashbox/:cid/transaction/` сохраняет полную выдачу по умолчанию. Для страниц добавьте `?paged=true` или `?limit=50`. Передавайте nextCursor как cursor с прежними фильтрами до значения null. Порядок страниц — дата и ID по убыванию.
+- Параметры по умолчанию — HISTORY_SIZE=50, HISTORY_MAX=200, LEDGER_KEY_DAYS=7, DELIVERY_ATTEMPTS=5, DIALOG_TTL_SECONDS=86400. Повтор доставки не повторяет платёж. Итоги доставки хранит BalanceEvent. Диалог привязан к пользователю и чату.
+- Расписание перечитывается через SCHEDULE_REFRESH_SECONDS=60. Авторитетный источник — events.schelude, в Prisma это schedule. Уникальность job_run задают задание и минута. JOB_LEASE_SECONDS=120, JOB_ATTEMPTS=3. Для диагностики проверьте attempts, lastError и completedAt. После исчерпания попыток проверьте причину перед ручным вмешательством.
+
+## Проверка изменений
+
+```sh
+bun install --frozen-lockfile
+bun run prisma:generate
+bunx --package typescript@5.9.3 tsc --noEmit
+bun run test
+openspec validate --all --strict
+```
+
+Тестовый запуск создаёт отдельный Compose-проект с временными БД, Mailpit и имитацией Telegram. Проверяются обновление старой схемы, восстановление копии и отказ при расхождении схем. Ожидаемая ошибка diff exit 2 относится к проверке защиты. Ориентируйтесь на итоговый код завершения. Дампы тестового контура остаются в backups. Подробные сценарии и матрица находятся в [OpenSpec](openspec/changes/archive/2026-12-17-stabilize-holder-backend/design.md).

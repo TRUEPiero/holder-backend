@@ -21,7 +21,7 @@ export const schema = {
             pid: t.Number()
         }),
         body: t.Object({
-            email: t.String()
+            email: t.String({ format: 'email', maxLength: 254 })
         }),
         response: t.Boolean(),
         detail: {

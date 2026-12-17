@@ -4,38 +4,22 @@ import {t} from 'elysia';
 type TransactionTypes = TransactionType
 
 type Query = {
+    paged?: boolean
+    cursor?: string
+    limit?: number
     tag?: number,
     start?: Date,
     end?: Date
 }
 
-type Transaction = {
-    id: number;
-    amount: number;
-    description: string;
-    type: string;
-    tags: any[];
-    author: any;
-    cashbox: any;
-    createdAt: Date;
-}
+type Transaction = import('@prisma/client').Transaction & { tag?: import('@prisma/client').TransactionTag | null }
 
-type TransactionTag = {
-    id?: number,
-    title?: string
-}
+type TransactionTag = Partial<Pick<import('@prisma/client').TransactionTag, 'id' | 'title'>>
 
-type CreateData = {
-    amount: number;
-    description?: string;
-    type: string;
-    tags?: TransactionTag[];
-    author?: any;
-    cashbox?: any;
-}
 
 type ParamsBetween = {
-    amount: number,
+    amount: number | string,
+    description?: string,
     to: number,
     tag?: {
         id?: number
@@ -44,7 +28,8 @@ type ParamsBetween = {
 }
 
 type ParamsExternal = {
-    amount: number,
+    amount: number | string,
+    description?: string,
     type: TransactionTypes
     tag?: {
         id?: number
@@ -98,7 +83,8 @@ const ResponseObject = t.Object({
 })
 
 const ResponseObjects = t.Object({
-    data: t.Array(TransactionDetail)
+    data: t.Array(TransactionDetail),
+    nextCursor: t.Optional(t.Nullable(t.String()))
 })
 
 const ResponseGrouped = t.Object({
@@ -112,7 +98,6 @@ export type {
     Transaction,
     TransactionTag,
     TransactionTypes,
-    CreateData,
     ParamsBetween,
     ParamsExternal,
 }

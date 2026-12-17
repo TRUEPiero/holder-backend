@@ -19,7 +19,7 @@ const projectConfig: EntityConfig<any> = {
                 {ownerId: userId},
                 {members: {
                     some: {
-                        userId
+                        userId, isDeleted: false
                     }
                 }}
             ]

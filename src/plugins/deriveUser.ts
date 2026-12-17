@@ -11,11 +11,11 @@ export const deriveUser = async ({cookie, jwt}: any) => {
     try {
         payload = await jwt.verify(accessToken);
     } catch (error) {
-        console.error(error);
         throw new UnautorizedError();
     }
-    if (!payload?.sub) throw new UnautorizedError();
+    if (!payload?.sub || payload.jti) throw new UnautorizedError();
 
-    const user = await userService.getUser(Number(payload.sub));
+    const user = await userService.getById(Number(payload.sub));
+    if ((payload.version ?? 0) !== user.sessionVersion) throw new UnautorizedError();
     return { user };
 }

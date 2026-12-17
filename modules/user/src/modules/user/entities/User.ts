@@ -1,8 +1,9 @@
-import { Entity } from "../../../../../project/src/interfaces/Entity";
+import { Entity, SettingTarget } from "../../../../../project/src/interfaces/Entity";
 import { hashPassword } from "../../../lib/password";
 import { EntityParams, UpdateData, UpdateDataRepo } from "../types";
 
-export class UserEntity extends Entity{
+export class UserEntity extends SettingTarget {
+    readonly sessionVersion: number
     private name: string;   
     private password: string;
     private status: string;   
@@ -12,12 +13,14 @@ export class UserEntity extends Entity{
 
     constructor(params: EntityParams) {
         super(params)
+        this.sessionVersion = params.sessionVersion
         this.name = params.name
         this.password = params.password
         this.status = params.status
         this.email = params.email
         this.telegram = params.telegram
         this.telegramId = params.telegramId
+        this.settings = params.settings || []
     }
 
     public getName() {
@@ -40,18 +43,19 @@ export class UserEntity extends Entity{
         return this.password;
     }
 
-    public async update(data: UpdateData): Promise<UpdateDataRepo> {
-        if(data.name) this.name = data.name;
-        if(data.telegramId) this.telegramId = data.telegramId;
-        if(data.telegram) this.telegram = data.telegram;
-        if(data.password) this.password = await hashPassword(data.password);
+    public getLocale(): string {
+        const localeSetting = this.getSettingByCode('locale');
+        return localeSetting ? localeSetting.value as string : 'ru';
+    }
 
-        return {
-            name: this.name,
-            telegram: this.telegram,
-            telegramId: this.telegramId,
-            password: this.password,
+    public async update(data: UpdateData): Promise<UpdateDataRepo> {
+        const changes: UpdateDataRepo = {}
+        if (data.name) changes.name = data.name
+        if (data.password) {
+            changes.password = await hashPassword(data.password)
+            changes.sessionVersion = { increment: 1 }
         }
+        return changes
     }
 
     public response() {
@@ -60,9 +64,9 @@ export class UserEntity extends Entity{
             name: this.name,
             status: this.status,
             email: this.email,
-            password: this.password,
             telegram: this.telegram,
             telegramId: this.telegramId,
+            settings: this.formatSettings()
         }
     }
 }

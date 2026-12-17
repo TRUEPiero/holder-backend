@@ -5,7 +5,7 @@ export class MenuKeyboard {
     static mainMenu() {
         return new InlineKeyboard()
             .text('Список проектов','project_page_1')
-            .row()
+
     }
 
     static projectMenu() {
@@ -20,7 +20,7 @@ export class MenuKeyboard {
     static cashboxMenu() {
         return new InlineKeyboard()
             .text('Пополнить', 'cashbox_transaction_income')
-            .text('Переверсти', 'cashbox_transaction_expense')
+            .text('Перевести', 'cashbox_transaction_expense')
             .row()
             .text('История операций', 'transaction_page_1')
             .text('Настройки', `cashbox_settings`)
@@ -31,7 +31,6 @@ export class MenuKeyboard {
 
     static transactionMenu() {
         return new InlineKeyboard()
-            .text('Повторить', 'transaction_repeat')
             .text('Отменить', 'transaction_delete')
             .row()
             .append(CommonKeyboard.back())
@@ -39,8 +38,6 @@ export class MenuKeyboard {
 
     static memberMenu() {
         return new InlineKeyboard()
-            .text('Сменить роль', 'member_set_role')
-            .text('Удалить', 'member_delete')
             .append(CommonKeyboard.back())
     }
 

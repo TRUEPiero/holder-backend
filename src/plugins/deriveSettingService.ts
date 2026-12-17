@@ -2,7 +2,7 @@ import { container } from "../../modules/containers";
 import { InvalidEntity } from "@common/errors";
 import { SettingTargets } from "@shared-types/index";
 
-const {projectSettingService, cashboxSettingService, projectSettingGroupService, cashboxSettingGroupService} = container;
+const {projectSettingService, cashboxSettingService, projectSettingGroupService, cashboxSettingGroupService, userSettingService, userSettingGroupService} = container;
 
 const settingServices = {
     project: {
@@ -13,6 +13,10 @@ const settingServices = {
         settingService: cashboxSettingService,
         groupService: cashboxSettingGroupService
     },
+    user: {
+        settingService: userSettingService,
+        groupService: userSettingGroupService
+    }
 }
 
 export const deriveService = ({params}: {params: {entity: string}}) => {
