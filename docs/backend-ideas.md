@@ -89,3 +89,27 @@ $openspec-propose
 ```
 
 После согласования используйте `$openspec-apply-change <имя-изменения>`. Перед переходом к следующей идее проверьте критерии готовности, тесты и соответствие реализации спецификации.
+
+Вот первоначальный порядок реализации, который я предлагал ранее в этом чате.
+
+| № | Название изменения | Идеи | Сложность |
+|---|---|---|---|
+| 1 | ~~`project-financial-summary`~~ | I01 | ✅ Готово |
+| 2 | `budget-insights` | I09, I13 | 🟢 S |
+| 3 | `project-activity-log` | I36 | 🟡 M |
+| 4 | `transaction-categories` | I51 | 🔴 L |
+| 5 | `financial-analytics` | I02, I03, I06 | 🔴 L |
+| 6 | `telegram-quick-entry` | I27 | 🟢 S |
+| 7 | `favorite-transactions` | I32 | 🟢 S |
+| 8 | `daily-financial-summary` | I31 | 🟢 S |
+| 9 | `category-budgets` | I08 | 🔴 L |
+| 10 | `budget-notifications` | I10 | 🟡 M |
+| 11 | `recurring-budgets` | I11 | 🟡 M |
+| 12 | `scheduled-transactions` | I16 | 🟡 M |
+| 13 | `recurring-transactions` | I15 | 🔴 L |
+| 14 | `payment-reminders` | I17 | 🟡 M |
+| 15 | `financial-calendar` | I04 | 🔴 L |
+| 16 | `financial-forecast` | I05 | 🔴 L |
+| 17 | `report-export` | I07 | 🟡 M |
+
+Дальше предлагаю придерживаться этого порядка.

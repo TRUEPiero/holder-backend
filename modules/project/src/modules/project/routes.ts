@@ -1,3 +1,4 @@
+import { parseSummary, summarySchema } from './summary/contract'
 import {Elysia} from 'elysia';
 import { deriveUser } from '@plugins/deriveUser';
 import { schema } from './schemas';
@@ -19,6 +20,13 @@ export const ProjectController = new Elysia({
     const project = await projectService.authorize(pid, user, 'project:read');
     return {data: project.response()}
 }, schema.detail)
+
+.get('/:pid/summary', async ({ params, query, user, set }) => {
+    set.headers['cache-control'] = 'private, no-store'
+    const filter = parseSummary(params.pid, query)
+    const data = await container.projectSummaryService.get(user, filter)
+    return { data }
+}, summarySchema)
 
 .get('/:pid/tags', async({params: {pid}, user}) => {
     const tags = await transactionTagService.getByProject(pid, user);

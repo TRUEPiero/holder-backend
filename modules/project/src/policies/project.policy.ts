@@ -1,5 +1,4 @@
 import { AccessDeniedError } from "@common/errors";
-import { ProjectEntity } from "../modules/project/entities/Project";
 import { UserEntity } from "../../../user/src/modules/user/entities/User";
 
 export type ProjectPermission =
@@ -24,14 +23,20 @@ export type ProjectPermission =
 
 type ProjectActorRole = {
   name: string,
-  permissions: any[]
+  permissions: string[]
 };
+
+// Authorization only needs the owner and the requesting member's role.
+type ProjectAccess = {
+  getOwner(): number
+  getMembers(): { userId: number, user?: { id: number }, role: ProjectActorRole }[]
+}
 
 type authorizeMode = 'all' | 'any'
 
 export class ProjectPolicy {
   static getMemberRole(
-    project: ProjectEntity, 
+    project: ProjectAccess,
     user: UserEntity
   ): ProjectActorRole | null {
     if (project.getOwner() === user.getId()) {
@@ -51,7 +56,7 @@ export class ProjectPolicy {
   }
 
   static can(
-    project: ProjectEntity, 
+    project: ProjectAccess,
     user: UserEntity, 
     permission: ProjectPermission | ProjectPermission[],
     mode: authorizeMode
@@ -68,7 +73,7 @@ export class ProjectPolicy {
   }
 
   static authorize(
-    project: ProjectEntity, 
+    project: ProjectAccess,
     user: UserEntity, 
     permission: ProjectPermission | ProjectPermission[],
     mode: authorizeMode = 'all'

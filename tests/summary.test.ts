@@ -1,0 +1,354 @@
+import { test, expect, afterAll, spyOn } from 'bun:test'
+import { assertTestTargets } from './guard'
+import { Elysia } from 'elysia'
+assertTestTargets(process.env)
+const { default: db } = await import('../src/common/prisma')
+const { getRedis } = await import('../src/common/redis')
+const { container } = await import('../modules/containers')
+const { errorHandler } = await import('../src/plugins/errorHandler')
+const { app: users } = await import('../modules/user/src/app')
+const { app: projects } = await import('../modules/project/src/app')
+const { swaggerPlugin } = await import('../src/plugins/swagger')
+const api = new Elysia().onError(errorHandler).use(swaggerPlugin).use(users).use(projects)
+const redis = getRedis()
+if (!redis.isOpen) await redis.connect()
+afterAll(async () => {
+    if (redis.isOpen) redis.destroy()
+    await db.$disconnect()
+})
+const email = crypto.randomUUID() + '@example.test'
+const password = 'summary-test'
+const owner = await db.user.create({ data: { name: 'Owner', email, password: await Bun.password.hash(password) } })
+const user = await container.userService.getById(owner.id)
+async function loginAs(email: string) {
+    const login = await api.handle(new Request('http://localhost/auth/login', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password })
+    }))
+    expect(login.status).toBe(200)
+    return login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
+}
+
+const cookie = await loginAs(email)
+const start = '2025-11-01T00:00:00.000Z'
+const end = '2025-11-30T23:59:59.999Z'
+const december = new Date('2025-12-01T00:00:00Z')
+const period = 'start=' + start + '&end=' + end
+
+function request(id: number, query = period, session = cookie) {
+    return api.handle(new Request('http://localhost/project/' + id + '/summary?' + query, {
+        headers: { cookie: session }
+    }))
+}
+
+async function project() {
+    return db.project.create({ data: { title: 'Summary', ownerId: owner.id } })
+}
+
+async function account(projectId: number, title: string, balance = '0') {
+    return db.cashbox.create({ data: { projectId, title, balance, createdAt: new Date(start) } })
+}
+
+const transfers = container.transferService
+
+async function external(projectId: number, cashboxId: number, type: 'income' | 'expense',
+                        amount: string, date = start, title?: string) {
+    const leg = await transfers.transferWithExternal(projectId, cashboxId, {
+        type, amount, tag: title ? { title } : undefined
+    }, user)
+    return db.transaction.update({ where: { id: leg.id }, data: { createdAt: new Date(date) } })
+}
+
+test('S01–S04a November balances survive December closure and respect selection', async () => {
+    const { id } = await project()
+    const a = await account(id, 'A')
+    const b = await account(id, 'B')
+    await external(id, a.id, 'income', '100')
+    const legs = await transfers.transferMoneyBetweenCashbox(id, a.id, { to: b.id, amount: 30 }, user)
+    await db.transaction.updateMany({
+        where: { id: { in: legs.map(leg => leg.id) } }, data: { createdAt: new Date(start) }
+    })
+    await external(id, b.id, 'expense', '10')
+    const closed = await db.cashbox.update({ where: { id: b.id }, data: { archivedAt: december } })
+    expect(closed.balance.toString()).toBe('20')
+    expect((await db.cashbox.findUniqueOrThrow({ where: { id: a.id } })).balance.toString()).toBe('70')
+    const response = await request(id)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    const cashboxes = [
+        { id: a.id, title: 'A', balance: '70' },
+        { id: b.id, title: 'B', balance: '20' }
+    ]
+    expect(await response.json()).toEqual({ data: {
+        projectId: id, start, end, balanceAsOf: end, balance: '90', cashboxes,
+        income: '100', expense: '10', net: '90', operationCount: 2,
+        expensesByTag: [{ tagId: null, title: null, amount: '10' }]
+    } })
+    expect(await (await request(id, period + '&cashboxIds=' + b.id)).json()).toMatchObject({
+        data: { cashboxes: [cashboxes[1]], income: '0', expense: '10', net: '-10', operationCount: 1 }
+    })
+    await db.cashbox.update({ where: { id: b.id }, data: { archivedAt: new Date(end) } })
+    await db.cashbox.create({ data: { projectId: id, title: 'Later', createdAt: december } })
+    expect(await (await request(id)).json()).toMatchObject({
+        data: { balance: '70', cashboxes: [cashboxes[0]], expense: '10' }
+    })
+})
+
+test('S03 and S04b empty project and nonzero opening balance', async () => {
+    const { id } = await project()
+    const empty = await project()
+    expect(empty.id).not.toBe(id)
+    const a = await account(id, 'Opening', '10000')
+    const movement = await external(id, a.id, 'income', '5000', december.toISOString())
+    expect(a.balance.toString()).toBe('10000')
+    expect(movement.amount.toString()).toBe('5000')
+    expect((await db.cashbox.findUniqueOrThrow({ where: { id: a.id } })).balance.toString()).toBe('15000')
+    expect(await (await request(empty.id)).json()).toMatchObject({ data: {
+        balance: '0', income: '0', expense: '0', net: '0', operationCount: 0, cashboxes: [], expensesByTag: []
+    } })
+    expect(await (await request(id)).json()).toMatchObject({
+        data: { balance: '10000', balanceAsOf: end, income: '0', operationCount: 0 }
+    })
+})
+
+
+const { parseSummary } = await import('../modules/project/src/modules/project/summary/contract')
+const { authorizeSummary } = await import('../modules/project/src/modules/project/summary/access')
+
+test('S09–S11 role changes and mixed account selections', async () => {
+    const { id } = await project()
+    const own = await account(id, 'Own')
+    const foreign = await account((await project()).id, 'Foreign')
+    const row = await db.user.create({ data: {
+        name: 'Member', password: owner.password, email: crypto.randomUUID() + '@example.test'
+    } })
+    const actor = await container.userService.getById(row.id)
+    const filter = parseSummary(String(id), { start, end })
+    const session = await loginAs(row.email)
+    const check = () => container.projectSummaryService.get(actor, filter)
+    await authorizeSummary(db, user, filter)
+    await expect(check()).rejects.toThrow('ACCESS_DENIED')
+    const role = await db.memberRole.create({ data: { name: crypto.randomUUID() } })
+    const member = await db.projectMember.create({ data: { projectId: id, roleId: role.id, userId: row.id } })
+    const grants = []
+    for (const entity of ['project', 'cashbox', 'transaction'] as const) {
+        const key = { entity, setting: 'read' as const }
+        const permission = await db.permission.upsert({ where: { entity_setting: key }, create: key, update: {} })
+        grants.push({ roleId: role.id, permissionId: permission.id })
+    }
+    await db.rolePermissions.createMany({ data: grants })
+    expect(await check()).toEqual(await container.projectSummaryService.get(user, filter))
+    for (const grant of grants) {
+        await db.rolePermissions.deleteMany({ where: grant })
+        await expect(check()).rejects.toThrow('ACCESS_DENIED')
+        await db.rolePermissions.create({ data: grant })
+    }
+    for (const name of ['viewer', 'editor']) {
+        const standard = await db.memberRole.upsert({ where: { name }, create: { name }, update: {} })
+        await db.rolePermissions.createMany({
+            data: grants.map(grant => ({ ...grant, roleId: standard.id })), skipDuplicates: true
+        })
+        await db.projectMember.update({ where: { id: member.id }, data: { roleId: standard.id } })
+        const response = await request(id, period, session)
+        expect(await response.json()).toEqual({ data: await check() })
+    }
+    await db.projectMember.update({ where: { id: member.id }, data: { isDeleted: true } })
+    expect((await request(id, period, session)).status).toBe(403)
+    await expect(check()).rejects.toThrow('ACCESS_DENIED')
+    for (const other of [foreign.id, 2147483647]) {
+        const response = await request(id, period + '&cashboxIds=' + own.id + ',' + other)
+        expect(response.status).toBe(404)
+        expect(await response.json()).toMatchObject({ code: 'CASHBOX_NOT_FOUND' })
+        await expect(authorizeSummary(db, user, { ...filter, cashboxIds: [own.id, other] }))
+            .rejects.toThrow('CASHBOX_NOT_FOUND')
+    }
+    await db.project.update({ where: { id }, data: { archivedAt: new Date() } })
+    expect((await request(id)).status).toBe(404)
+    await expect(authorizeSummary(db, user, filter)).rejects.toThrow('PROJECT_NOT_FOUND')
+})
+
+
+test('S04b reconstruct historical balances on a copy with later movements', async () => {
+    const { balancesAtEnd } = await import('../modules/project/src/modules/project/summary/repository')
+    const { id } = await project()
+    const a = await account(id, 'A', '10000')
+    const b = await account(id, 'B')
+    const snapshot = () => balancesAtEnd(db, parseSummary(String(id), { start, end }))
+    const before = await snapshot()
+    expect(before.balance).toBe('10000')
+    await external(id, a.id, 'income', '5000', december.toISOString())
+    const [expense] = await transfers.transferMoneyBetweenCashbox(id, a.id, { to: b.id, amount: 70 }, user)
+    expect(await snapshot()).toEqual(before)
+    await transfers.cancelTransaction(expense.id, user, a.id, id)
+    expect(await snapshot()).toEqual(before)
+})
+
+
+test('S05–S08 exact groups, inclusive dates and reversal of one external expense', async () => {
+    const { turnover, balancesAtEnd } = await import('../modules/project/src/modules/project/summary/repository')
+    const { id } = await project()
+    const a = await account(id, 'A')
+    const other = await project()
+    const b = await account(other.id, 'Foreign')
+    await external(other.id, b.id, 'expense', '100', start, 'Food')
+    const original = await external(id, a.id, 'expense', '0.1', start, 'Food')
+    await external(id, a.id, 'expense', '0.2', end)
+    await external(id, a.id, 'expense', '1', december.toISOString())
+    const [refund] = await transfers.cancelTransaction(original.id, user, a.id, id)
+    const later = new Date(december.getTime() + 1)
+    await db.transaction.update({ where: { id: refund.id }, data: { createdAt: later } })
+    const filter = parseSummary(String(id), { start, end })
+    expect((await balancesAtEnd(db, filter)).balance).toBe('-0.3')
+    expect(await turnover(db, filter)).toEqual({
+        income: '0', expense: '0.3', net: '-0.3', operationCount: 2,
+        expensesByTag: [
+            { tagId: original.tagId, title: 'Food', amount: '0.1' },
+            { tagId: null, title: null, amount: '0.2' }
+        ]
+    })
+    expect(await turnover(db, { ...filter, start: later, end: later })).toMatchObject({
+        expense: '-0.1', income: '0', net: '0.1', operationCount: 1
+    })
+    const both = await turnover(db, { ...filter, end: later })
+    expect(both.expensesByTag[0].amount).toBe('0')
+    expect(both.operationCount).toBe(4)
+    const instant = (date: string) => request(id, 'start=' + date + '&end=' + date)
+    expect(await (await instant(start)).json()).toMatchObject({ data: { expense: '0.1', operationCount: 1 } })
+    expect(await (await instant(later.toISOString())).json()).toMatchObject({ data: { expense: '-0.1' } })
+})
+
+test('S05 aggregate retains 30 fractional digits beyond one column limit', async () => {
+    const { turnover } = await import('../modules/project/src/modules/project/summary/repository')
+    const { id } = await project()
+    const amount = '5' + '0'.repeat(34) + '.' + '0'.repeat(29) + '1'
+    for (const title of ['A', 'B']) {
+        const box = await account(id, title)
+        await external(id, box.id, 'income', amount)
+    }
+    const result = await turnover(db, parseSummary(String(id), { start, end }))
+    expect(result.net).toBe('1' + '0'.repeat(35) + '.' + '0'.repeat(29) + '2')
+})
+
+
+test('S07/S10 invalid filters, session and outsider', async () => {
+    const { id } = await project()
+    const foreign = await db.user.create({ data: {
+        name: 'Foreign', password: 'unused', email: crypto.randomUUID() + '@example.test'
+    } })
+    const privateProject = await db.project.create({ data: { title: 'Private', ownerId: foreign.id } })
+    expect((await request(id, period, '')).status).toBe(401)
+    expect((await request(privateProject.id)).status).toBe(403)
+    expect((await request(0)).status).toBe(422)
+    for (const invalid of ['', 'start=' + start, 'start=' + end + '&end=' + start,
+        period + '&cashboxIds=', period + '&cashboxIds=1,1', period + '&cashboxIds=0']) {
+        const response = await request(id, invalid)
+        expect(response.status).toBe(422)
+        expect(await response.json()).toMatchObject({ code: 'VALIDATION_ERROR' })
+    }
+})
+
+test('S09 verified Telegram identity and HTTP share the same summary', async () => {
+    const link = await api.handle(new Request('http://localhost/user/telegram/link', {
+        method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}'
+    }))
+    const { data } = await link.json() as { data: { token: string } }
+    const telegramId = String(7000000 + owner.id)
+    await container.userService.bindTelegram(data.token, telegramId)
+    const actor = await container.userService.getTelegramUser({ telegramId })
+    if (!actor) throw Error('Expected linked user')
+    const { id } = await project()
+    const a = await account(id, 'A')
+    await external(id, a.id, 'income', '25')
+    const summary = await container.projectSummaryService.get(actor, parseSummary(String(id), { start, end }))
+    expect(await (await request(id)).json()).toEqual({ data: summary })
+})
+
+
+const repository = await import('../modules/project/src/modules/project/summary/repository')
+
+test('S12 cancellation commits between balance and turnover reads', async () => {
+    const { id } = await project()
+    const a = await account(id, 'A')
+    const leg = await external(id, a.id, 'expense', '10')
+    const read = async () => (await request(id)).json()
+    const before = await read()
+    const original = repository.turnover
+    const hook = spyOn(repository, 'turnover').mockImplementationOnce(async (tx, filter) => {
+        const [refund] = await transfers.cancelTransaction(leg.id, user, a.id, id)
+        await db.transaction.update({ where: { id: refund.id }, data: { createdAt: new Date(end) } })
+        return original(tx, filter)
+    })
+    try {
+        expect(await read()).toEqual(before)
+        expect(hook).toHaveBeenCalledTimes(1)
+    } finally {
+        hook.mockRestore()
+    }
+
+    const counts = () => Promise.all([
+        db.transaction.count(), db.balanceEvent.count(), db.ledgerRequest.count(), db.jobRun.count()
+    ])
+    const baseline = await counts()
+    const after = await read()
+    expect(after).toMatchObject({ data: { balance: '0', expense: '0', operationCount: 2 } })
+    expect(await read()).toEqual(after)
+    expect(await counts()).toEqual(baseline)
+})
+
+test('S13 repository failure never returns partial data', async () => {
+    const { id } = await project()
+    const hook = spyOn(repository, 'turnover').mockRejectedValueOnce(new Error('test read failure'))
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+        const response = await request(id)
+        expect(response.status).toBe(500)
+        expect(await response.json()).toEqual({ code: 'INTERNAL_ERROR', description: 'Unexpected error' })
+    } finally {
+        hook.mockRestore()
+        log.mockRestore()
+    }
+})
+
+test('Swagger describes the summary and its errors', async () => {
+    const response = await api.handle(new Request('http://localhost/swagger/json'))
+    const doc = await response.json() as { paths: Record<string, { get: { responses: object } }> }
+    const route = doc.paths['/project/{pid}/summary']
+    expect(Object.keys(route.get.responses)).toEqual(expect.arrayContaining(['200','401','403','404','422','500']))
+    expect(JSON.stringify(route)).toContain('balanceAsOf')
+})
+
+
+test('S02/S06 internal reversals stay internal even when one side is selected', async () => {
+    const { id } = await project()
+    const a = await account(id, 'A')
+    const b = await account(id, 'B')
+    const [leg] = await transfers.transferMoneyBetweenCashbox(id, a.id, { to: b.id, amount: 25 }, user)
+    await transfers.cancelTransaction(leg.id, user, a.id, id)
+    const income = await external(id, a.id, 'income', '42')
+    await transfers.cancelTransaction(income.id, user, a.id, id)
+    await db.transaction.updateMany({
+        where: { cashboxId: { in: [a.id, b.id] } },
+        data: { createdAt: new Date(end) }
+    })
+    for (const box of [a, b]) {
+        const response = await request(id, period + '&cashboxIds=' + box.id)
+        expect(await response.json()).toMatchObject({ data: {
+            balance: '0', income: '0', expense: '0', net: '0',
+            operationCount: box.id === a.id ? 2 : 0, expensesByTag: []
+        } })
+    }
+})
+
+test('S05 standalone untagged expenses keep exact totals at both boundaries', async () => {
+    const { id } = await project()
+    const box = await account(id, 'Legacy', '-1.3')
+    await db.transaction.createMany({ data: [
+        { amount: '0.10', createdAt: new Date(start) },
+        { amount: '0.20', createdAt: new Date(end) },
+        { amount: '1', createdAt: december }
+    ].map(row => ({ ...row, type: 'expense' as const, cashboxId: box.id, authorId: owner.id })) })
+    expect(await (await request(id)).json()).toMatchObject({ data: {
+        balance: '-0.3', expense: '0.3', operationCount: 2,
+        expensesByTag: [{ tagId: null, title: null, amount: '0.3' }]
+    } })
+})

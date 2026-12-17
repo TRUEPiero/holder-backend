@@ -1,3 +1,5 @@
+import db from '@common/prisma'
+import { ProjectSummaryService } from '../project/src/modules/project/summary/service'
 import { Confirmations } from '../user/src/common/services/confirmation'
 import { DirectoryService } from "@services/DirectoryService";
 
@@ -98,6 +100,7 @@ const userService = new UserService(userRepo, codes, mail);
 const authService = new AuthService(userService);
 const registerService = new RegisterService(codes, userService, mail);
 
+const projectSummaryService = new ProjectSummaryService(db)
 const projectService = new ProjectService(projectRepo, cacheService);
 
 const memberRoleService = new MemberRoleService(memberRoleRepo);
@@ -136,6 +139,7 @@ export const container = {
     authService,
     registerService,
     projectService,
+    projectSummaryService,
     cashboxService,
     budgetService,
     transactionService,
