@@ -1,6 +1,6 @@
 import { getRedis } from '../common/redis';
 
-export class CasheService {
+export class CacheService {
     private redis = getRedis();
 
     async get<T>(key: string): Promise<T | null> {

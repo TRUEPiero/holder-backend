@@ -41,7 +41,7 @@ export const schema = {
             description: t.Optional(t.String()),
             startDate: t.Date(),
             endDate: t.Date(),
-            amount: t.Number(),
+            amount: t.Union([t.Number(), t.String({ maxLength: 100 })]),
         }),
         reponse: t.Object({
             200: ResponseObject,
@@ -63,7 +63,7 @@ export const schema = {
             description: t.String(),
             startDate: t.Date(),
             endDate: t.Date(),
-            amount: t.Number(),
+            amount: t.Union([t.Number(), t.String({ maxLength: 100 })]),
             isActive: t.Boolean()
         })),
         reponse: t.Object({

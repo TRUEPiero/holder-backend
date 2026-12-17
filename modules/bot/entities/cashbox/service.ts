@@ -16,7 +16,10 @@ const cashboxServiceTg: EntityService<'cashbox'> & EntitySettingsOwner<'cashbox'
 
         return this.baseService.getById(id, user, project_id)
     },
-    getList(filter) {
+    async getList(filter, ctx) {
+        const user = await userService.getById(ctx.session.user_id)
+        await container.projectService.authorize(ctx.session.project_id, user, 'cashbox:read')
+        filter.fieldFilter = { ...filter.fieldFilter, projectId: ctx.session.project_id }
         return this.baseService.getWithPagination(filter)
     },
 

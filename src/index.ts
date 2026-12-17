@@ -1,3 +1,5 @@
+import { health } from './plugins/health'
+import { startBalanceWorker } from '../modules/events/src/balance'
 import { Elysia } from "elysia";
 import { corsPlugin } from "@plugins/cors";
 import { swaggerPlugin } from "@plugins/swagger";
@@ -18,11 +20,13 @@ if(!PORT) throw new Error("SERVER_PORT is not defined");
 await initRedis();
 await initCron();
 await BotController.start();
+startBalanceWorker()
 
 const app = new Elysia()
   .onError(errorHandler)
   .use(swaggerPlugin)
   .use(corsPlugin)
+  .use(health())
   .use(authApp)
   .use(projectApp)
   .get("/", () => "Hello Elysia")

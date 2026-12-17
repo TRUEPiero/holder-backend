@@ -18,7 +18,7 @@ type EntityParams = {
 type createBody = {
     title?: string
     description?: string
-    amount: number
+    amount: number | string
     startDate: Date
     endDate: Date
 }
@@ -36,7 +36,7 @@ type createData = {
 type updateData = {
     title?: string
     description?: string
-    amount?: DecimalType | number
+    amount?: DecimalType | number | string
     startDate?: Date
     endDate?: Date
     isActive?: boolean
@@ -54,7 +54,9 @@ type updateDataRepo = {
 const ResponseBudget = t.Object({
     title: t.String(),
     description: t.String(),
-    amount: t.Number(),
+    spent: t.Optional(t.String()),
+    remaining: t.Optional(t.String()),
+    amount: t.Union([t.Number(), t.String()]),
     cashboxId: t.Number(),
     startDate: t.Date(),
     endDate: t.Date(),

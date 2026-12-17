@@ -1,0 +1,42 @@
+import db from '@common/prisma'
+import { positiveInt } from '@common/limits'
+import { InvalidFieldError } from '@common/errors'
+import { TransactionEntity } from '../entities/Transaction'
+import type { Query } from '../types'
+
+const max = positiveInt('HISTORY_MAX', 200, 1000)
+const size = positiveInt('HISTORY_SIZE', Math.min(50, max), max)
+
+function decode(cursor: string, scope: string) {
+    try {
+        const [key, stamp, id] = JSON.parse(Buffer.from(cursor, 'base64url').toString())
+        const date = new Date(stamp)
+        if (key === scope && Number.isSafeInteger(id) && id > 0 && id <= 2147483647 && date.toISOString() === stamp) {
+            return { OR: [{ createdAt: { lt: date } }, { createdAt: date, id: { lt: id } }] }
+        }
+    } catch { /* malformed input */ }
+    throw new InvalidFieldError('cursor')
+}
+
+export async function history(projectId: number, cashboxId: number, query: Query) {
+    const { start, end, tag, cursor } = query
+    const scope = JSON.stringify([projectId, cashboxId, start, end, tag])
+    const paged = query.paged || query.limit !== undefined || cursor !== undefined
+    const limit = query.limit ?? size
+    if (!Number.isInteger(limit) || limit < 1 || limit > max) throw new InvalidFieldError('limit')
+    const rows = await db.transaction.findMany({
+        where: {
+            cashboxId, cashbox: { projectId }, tagId: tag,
+            createdAt: { gte: start, lte: end },
+            ...(cursor !== undefined ? decode(cursor, scope) : {})
+        },
+        include: { tag: true },
+        ...(paged ? { orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }], take: limit + 1 } : {})
+    })
+    const more = paged && rows.length > limit
+    if (more) rows.pop()
+    const last = rows.at(-1)
+    const nextCursor = more && last
+        ? Buffer.from(JSON.stringify([scope, last.createdAt, last.id])).toString('base64url') : null
+    return { data: rows.map(row => new TransactionEntity(row).response()), ...(paged ? { nextCursor } : {}) }
+}

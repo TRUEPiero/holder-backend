@@ -16,17 +16,18 @@ export class ProjectRepository {
 
     async findUserProjects(userId: number): Promise<ProjectEntity[]> {
         const filter = {
+            archivedAt: null,
             OR: [
                 {ownerId: userId},
                 {members: {
                     some: {
-                        userId
+                        userId, isDeleted: false
                     }
                 }}
             ]
         }
 
-        const include = { cashboxes: true }
+        const include = { cashboxes: { where: { archivedAt: null } } }
 
         const data = await this.base.getByFields(filter, include);
         return data.map((p: Project) => new ProjectEntity(p));
@@ -34,11 +35,11 @@ export class ProjectRepository {
 
     async findDetailed(id: number) {
         const data = await this.base.getFirstByFields(
-            { id },
+            { id, archivedAt: null },
             {
                 members: { 
                     where: { isDeleted: false },
-                    include: { user: true, role: {
+                    include: { user: { select: { id: true, name: true, email: true, status: true, telegram: true, telegramId: true } }, role: {
                         include: {
                             permissions: {
                                 include: {
@@ -48,7 +49,7 @@ export class ProjectRepository {
                         }
                     } } 
                 },
-                cashboxes: true,
+                cashboxes: { where: { archivedAt: null } },
                 settings: {
                     include: {
                         setting: true
@@ -62,7 +63,7 @@ export class ProjectRepository {
     }
 
     async findWithPagination(parameters: PaginationParam) {
-        const paginationData = await this.base.getWithPagination(parameters); 
+        const paginationData = await this.base.getWithPagination({ ...parameters, fieldFilter: { ...parameters.fieldFilter, archivedAt: null } });
         const { currentPage, totalPages, totalItems, hasNextPage } = paginationData;
         
         const items: ProjectEntity[] = paginationData.items.map((p: Project) => new ProjectEntity(p));
@@ -98,7 +99,7 @@ export class ProjectRepository {
     }
 
     async delete(id: number): Promise<ProjectEntity | null>{
-        const deleted = await this.base.deleteItem(id);
+        const deleted = await this.base.updateItem(id, { archivedAt: new Date() });
         if(!deleted) return null;
 
         return new ProjectEntity(deleted);

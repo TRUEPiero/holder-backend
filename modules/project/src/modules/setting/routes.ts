@@ -15,8 +15,8 @@ export const SettingController = new Elysia({
     return {data: settings}
 }, schema.getAll)
 
-.get('/groups', async({params: {eid}, user, services: {groupService}}) => {
-    const groups = await groupService.getAll(eid, user);
+.get('/groups', async({query: {pid}, params: {eid}, user, services: {groupService}}) => {
+    const groups = await groupService.getAll(eid, user, pid);
     return {data: groups}
 }, schema.groups)
 

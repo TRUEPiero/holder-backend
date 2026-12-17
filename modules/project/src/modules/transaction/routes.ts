@@ -1,3 +1,4 @@
+import { parseMoney } from '../cashbox/entities/Money'
 import { Elysia, t } from 'elysia'
 import { schema } from './schemas';
 import { deriveUser } from '@plugins/deriveUser';
@@ -8,11 +9,11 @@ const {transactionService, transferService } = container
 export const TransactionController = new Elysia({
     prefix: 'project/:pid/cashbox/:cid/transaction'
 })
+.onParse(parseMoney)
 .derive(deriveUser)
 
 .get('/', async({params: {pid, cid}, query, user}) => {
-    const transactions = await transactionService.getByFilter(pid, cid, query, user)
-    return {data: transactions}
+    return transactionService.getByFilter(pid, cid, query, user)
 }, schema.getByCashbox)
 
 .get('/tags', async({params: {pid, cid}, query, user}) => {
@@ -20,17 +21,17 @@ export const TransactionController = new Elysia({
     return {data: transactionTags}
 },schema.getTags)
 
-.post('/transfer', async({params: {pid, cid}, body, user}) => {
-    const transaction = await transferService.transferMoneyBetweenCashbox(pid, cid, body, user);
+.post('/transfer', async({headers, params: {pid, cid}, body, user}) => {
+    const transaction = await transferService.transferMoneyBetweenCashbox(pid, cid, body, user, headers['idempotency-key']);
     return {data: transaction}
 }, schema.transfer)
 
-.post('/external', async({params: {pid, cid}, body, user}) => {
-    const transaction = await transferService.transferWithExternal(pid, cid, body, user)
+.post('/external', async({headers, params: {pid, cid}, body, user}) => {
+    const transaction = await transferService.transferWithExternal(pid, cid, body, user, headers['idempotency-key'])
     return {data: transaction}
 }, schema.external)
 
-.post('/:tid/cancel', async({params: {pid, cid, tid}, user}) => {
-    const transaction = await transferService.cancelTransaction(tid, user, cid, pid)
+.post('/:tid/cancel', async({headers, params: {pid, cid, tid}, user}) => {
+    const transaction = await transferService.cancelTransaction(tid, user, cid, pid, headers['idempotency-key'])
     return {data: transaction}
 }, schema.cancel)

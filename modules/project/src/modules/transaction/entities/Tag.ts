@@ -1,13 +1,14 @@
+import type { TransactionTag, Transaction } from '@prisma/client'
 import { Entity } from "../../../interfaces/Entity";
 
 export class TransactionTagEntity extends Entity {
     private title: string;
-    private transactions: any[];
+    private transactions: Transaction[];
 
-    constructor(params: any) {
+    constructor(params: TransactionTag & { transactions?: Transaction[] }) {
         super(params);
         this.title = params.title;
-        this.transactions = params.transactions;
+        this.transactions = params.transactions ?? [];
     }
 
     public response() {

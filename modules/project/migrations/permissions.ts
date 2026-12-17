@@ -18,6 +18,7 @@ async function main() {
     const roles = object.roles;
 
     await db.permission.createMany({
+        skipDuplicates: true,
         data: permissions.map(i => {
             const [entity, setting] = i.split(':');
 
@@ -29,8 +30,9 @@ async function main() {
     })
 
     for (const [name, perms] of Object.entries(roles)) {
-        await db.memberRole.create({
-            data: {
+        await db.memberRole.upsert({
+            where: { name }, update: {},
+            create: {
                 name,
                 isDefault: name === 'viewer',
                 permissions: {
@@ -54,4 +56,4 @@ async function main() {
     }
 }
 
-await main();
+await main().finally(() => db.$disconnect())

@@ -38,6 +38,7 @@ export class SettingService {
     }
 
     public async update(entityId: number, user: UserEntity, data: updateData[], parentId?: number) {
+        await this.getEntitySettings(entityId, user, parentId);
         await this.entitySettingsService.createOrUpdateSetting(entityId, user, data, parentId);
         const settings = await this.mergedSettings(entityId, user, {}, parentId);
         return settings.map(s => s.response())

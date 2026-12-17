@@ -11,13 +11,20 @@ const memberServiceTg: EntityService<'member'> = {
     async getItem(ctx) {
         const id = ctx.session.member_id;
         
-        return this.baseService.getById(id)
+        const actor = await userService.getById(ctx.session.user_id)
+        return this.baseService.getById(id, actor, ctx.session.project_id)
     },
-    getList(filter) {
+    async getList(filter, ctx) {
+        const actor = await userService.getById(ctx.session.user_id)
+        await container.projectService.authorize(ctx.session.project_id, actor, 'member:read')
+        filter.fieldFilter = { ...filter.fieldFilter, projectId: ctx.session.project_id, isDeleted: false }
         return this.baseService.getWithPagination(filter)
     },
     async create(ctx: BotContext) {
+        const actor = await userService.getById(ctx.session.user_id)
+        await container.projectService.authorize(ctx.session.project_id, actor, 'member:invite')
         const telegram = ctx.session.entityData.username;
+        if (!telegram) return null
         const filter = {
             telegram
         }

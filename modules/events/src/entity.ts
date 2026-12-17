@@ -1,18 +1,18 @@
 
 
 export class Event {
-    private schelude: string;
+    private schedule: string;
     private entity: string;
     private action: string;
 
-    constructor(params: any) {
-        this.schelude = params.schelude
+    constructor(params: Pick<import('@prisma/client').Events, 'schedule' | 'entity' | 'action'>) {
+        this.schedule = params.schedule
         this.entity = params.entity
         this.action = params.action
     }
 
-    getSchelude() {
-        return this.schelude;
+    getSchedule() {
+        return this.schedule;
     }
     
     getKey() {

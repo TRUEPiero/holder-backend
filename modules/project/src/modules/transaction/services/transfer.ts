@@ -1,287 +1,144 @@
-import db from "@common/prisma";
-import { NotCreatedError, NotFoundError } from "@common/errors";
-import { Money } from "../../cashbox/entities/Money";
-import { UserEntity } from "../../../../../user/src/modules/user/entities/User";
-import { ProjectService } from "../../project/services";
-import { DecimalType, PrismaTxClient } from "@shared-types/index";
-import { ParamsBetween, ParamsExternal, TransactionTag, TransactionTypes } from "../types";
-import { AlreadyCalceledError, SameIdError } from "../errors";
-import { CasheService } from "@services/CasheService";
-import { MonitoringService } from "../../notification/services/monitoring";
+import { createHash } from 'node:crypto'
+import { AppError, NotFoundError } from '@common/errors'
+import db from '@common/prisma'
+import { positiveInt } from '@common/limits'
+import { Money } from '../../cashbox/entities/Money'
+import type { UserEntity } from '../../../../../user/src/modules/user/entities/User'
+import type { ProjectService } from '../../project/services'
+import type { PrismaTxClient } from '@shared-types/index'
+import type { Prisma, Transaction } from '@prisma/client'
+import type { ParamsBetween, ParamsExternal, TransactionTag } from '../types'
+import { AlreadyCanceledError, SameIdError } from '../errors'
 
-type transactionData = {
-    cashboxId: number
-    tagId?: number | null
-    authorId: number
-    type: 'expense' | 'income'
-    amount: DecimalType | number
-    description?: string | null
-}
+type Leg = Prisma.TransactionGetPayload<{ include: { tag: true } }>
+const retention = positiveInt('LEDGER_KEY_DAYS', 7, 3650) * 86400000
 
 export class TransferService {
+    constructor(private projectService: ProjectService) {}
 
-    constructor(
-        private projectService: ProjectService,
-        private monitoringService: MonitoringService,
-        private cashe: CasheService,
-    ) { }
+    transferMoneyBetweenCashbox(projectId: number, cashboxId: number, request: ParamsBetween, user: UserEntity, key?: string) {
+        if (cashboxId === request.to) throw new SameIdError()
+        const { to, amount, description, tag } = request
+        return this.post(projectId, cashboxId, { to, amount, description, tag }, user, key)
+    }
 
-    public async transferMoneyBetweenCashbox(projectId: number, cashboxId: number, request: ParamsBetween, user: UserEntity) {
-        await this.projectService.authorize(projectId, user, 'transaction:create');
+    async transferWithExternal(projectId: number, cashboxId: number, request: ParamsExternal, user: UserEntity, key?: string) {
+        const [leg] = await this.post(projectId, cashboxId, request, user, key)
+        return leg
+    }
 
-        const amount = new Money(request.amount);
-
-        const transactions = await this.execute(async (tx) => {
-            if (cashboxId === request.to) throw new SameIdError();
-
-            await this.decrementCashboxBalance(tx, cashboxId, projectId, amount.get());
-            await this.incrementCashboxBalance(tx, request.to, projectId, amount.get());
-
-            const tag = await this.getFirstTagOrCreate(tx, request.tag);
-
-            const expenseData: transactionData = {
-                cashboxId,
-                type: "expense",
-                amount: amount.get(),
-                authorId: user.getId(),
-                tagId: tag?.id
+    private async post(projectId: number, cashboxId: number, request: ParamsBetween | ParamsExternal, user: UserEntity, key?: string) {
+        await this.projectService.authorize(projectId, user, 'transaction:create')
+        const amount = new Money(request.amount).get()
+        const authorId = user.getId()
+        const destination = 'type' in request ? null : request.to
+        const kind = 'type' in request ? request.type : 'transfer'
+        const description = request.description ?? null
+        if (description !== null && typeof description !== 'string') throw new AppError('INVALID_DESCRIPTION', 422)
+        const command = [kind, projectId, cashboxId, destination, amount.toFixed(), description, request.tag?.id, request.tag?.title]
+        return this.execute(projectId, authorId, key, command, async tx => {
+            const ids = destination === null ? [cashboxId] : [cashboxId, destination]
+            await this.lockAccounts(tx, projectId, ids)
+            const tag = await this.getFirstTagOrCreate(tx, projectId, request.tag)
+            const legs: Leg[] = []
+            for (const id of ids) {
+                const type = kind === 'income' || id === destination ? 'income' : 'expense'
+                legs.push(await this.write(tx, { cashboxId: id, amount, type, authorId, description, tagId: tag?.id ?? null }))
             }
-            const expense = await this.createTransaction(tx, expenseData);
-
-            const incomeData: transactionData = {
-                cashboxId: request.to,
-                type: "income",
-                amount: amount.get(),
-                authorId: user.getId(),
-                tagId: tag?.id
-            }
-            const income = await this.createTransaction(tx, incomeData);
-
-            const expenseId = expense.id;
-            const incomeId = income.id;
-            await this.createTransfer(tx, expenseId, incomeId);
-
-            await this.cashe.del(`project:${projectId}`)
-
-            return [expense, income];
+            await tx.transfer.create({ data: {
+                expenseId: legs.find(leg => leg.type === 'expense')?.id,
+                incomeId: legs.find(leg => leg.type === 'income')?.id
+            } })
+            return legs
         })
-
-        await this.monitoringService.checkBalance(cashboxId, user, projectId)
-
-        return transactions;
     }
 
-    public async transferWithExternal(projectId: number, cashboxId: number, request: ParamsExternal, user: UserEntity) {
-        await this.projectService.authorize(projectId, user, 'transaction:create');
-
-        const amount = new Money(request.amount);
-        const transactionType = request.type as TransactionTypes;
-
-        const transaction = await this.execute(async (tx) => {
-            if (transactionType === 'income')
-                await this.incrementCashboxBalance(tx, cashboxId, projectId, amount.get());
-
-            if (transactionType === 'expense')
-                await this.decrementCashboxBalance(tx, cashboxId, projectId, amount.get());
-
-            const tag = await this.getFirstTagOrCreate(tx, request.tag);
-
-            const data: transactionData = {
-                cashboxId,
-                type: transactionType,
-                amount: amount.get(),
-                authorId: user.getId(),
-                tagId: tag?.id
-            }
-            const transaction = await this.createTransaction(tx, data);
-
-            const expenseId = transactionType === 'expense' ? transaction.id : null;
-            const incomeId = transactionType === 'income' ? transaction.id : null;
-            await this.createTransfer(tx, expenseId, incomeId);
-
-            await this.cashe.del(`project:${projectId}`)
-
-            return transaction;
-        });
-
-        await this.monitoringService.checkBalance(cashboxId, user, projectId);
-
-        return transaction;
-    }
-
-    public async cancelTransaction(transactionId: number, user: UserEntity, cashboxId: number, projectId: number) {
-        await this.projectService.authorize(projectId, user, 'transaction:delete');
-
-        const transactions = await this.execute(async (tx) => {
+    async cancelTransaction(transactionId: number, user: UserEntity, cashboxId: number, projectId: number, key?: string) {
+        await this.projectService.authorize(projectId, user, 'transaction:delete')
+        if (!transactionId || !cashboxId) throw new NotFoundError('TRANSACTION')
+        return this.execute(projectId, user.getId(), key, ['cancel', projectId, cashboxId, transactionId], async tx => {
+            const match = { id: transactionId, cashboxId, cashbox: { projectId } }
             const transfer = await tx.transfer.findFirst({
-                where: {
-                    OR: [
-                        {incomeId: transactionId},
-                        {expenseId: transactionId}
-                    ]
-                },
-                include: {
-                    expense: true,
-                    income: true
-                }
+                where: { OR: [{ income: match }, { expense: match }] },
+                include: { expense: true, income: true }
             })
-            if (!transfer) throw new NotFoundError('TRANSFER');
-
-            if (
-                transfer.cancelExpenseId ||
-                transfer.cancelIncomeId ||
-                transfer.cancelAt
-            ) throw new AlreadyCalceledError();
-
-            const { expense, income } = transfer;
-
-            let cancelExpense = null;
-            let cancelIncome = null;
-
-            if (expense) {
-                const data: transactionData = {
-                    description: expense.description,
-                    amount: expense.amount,
-                    type: 'income',
-                    authorId: expense.authorId,
-                    cashboxId: expense.cashboxId,
-                    tagId: expense.tagId
-                }
-                cancelExpense = await this.createTransaction(tx, data);
-
-                await this.incrementCashboxBalance(tx, expense.cashboxId, projectId, expense.amount);
-
-            }
-
-            if (income) {
-                const data: transactionData = {
-                    description: income.description,
-                    amount: income.amount,
-                    type: 'expense',
-                    authorId: income.authorId,
-                    cashboxId: income.cashboxId,
-                    tagId: income.tagId
-                }
-                cancelIncome = await this.createTransaction(tx, data);
-
-                await this.decrementCashboxBalance(tx, income.cashboxId, projectId, income.amount);
-            }
-
-            await tx.transfer.update({
-                where: {
-                    id: transfer.id
-                },
-                data: {
-                    cancelAt: new Date(),
-                    cancelExpenseId: cancelExpense?.id,
-                    cancelIncomeId: cancelIncome?.id
-                }
+            if (!transfer) throw new NotFoundError('TRANSFER')
+            const claimed = await tx.transfer.updateMany({
+                where: { id: transfer.id, cancelAt: null, cancelExpenseId: null, cancelIncomeId: null },
+                data: { cancelAt: new Date() }
             })
-
-            await this.cashe.del(`project:${projectId}`)
-
-            return [cancelExpense, cancelIncome];
+            if (!claimed.count) throw new AlreadyCanceledError()
+            const original = [transfer.expense, transfer.income].filter((leg): leg is Transaction => leg !== null)
+            await this.lockAccounts(tx, projectId, original.map(leg => leg.cashboxId))
+            const legs: Leg[] = []
+            for (const { amount, type, cashboxId, tagId, description, authorId } of original) {
+                legs.push(await this.write(tx, {
+                    amount, cashboxId, tagId, description, authorId, type: type === 'expense' ? 'income' : 'expense'
+                }))
+            }
+            await tx.transfer.update({ where: { id: transfer.id }, data: {
+                cancelExpenseId: legs.find(leg => leg.type === 'income')?.id,
+                cancelIncomeId: legs.find(leg => leg.type === 'expense')?.id
+            } })
+            return legs
         })
-
-        return transactions.filter(Boolean)
     }
 
-    private async getFirstTagOrCreate(tx: PrismaTxClient, tag?: TransactionTag) {
-        if (!tag) return;
-
-        const exist = await tx.transactionTag.findFirst({
-            where: {
-                OR: [
-                    { id: tag.id },
-                    { title: tag.title }
-                ]
-            }
-        })
-        if (exist) return exist;
-
-        if (!tag.title) throw new Error("Error while adding tag.");
-
-        const created = await tx.transactionTag.create({
-            data: {
-                title: tag.title
-            }
-        })
-
-        if (!created) throw new NotCreatedError('TRANSACTION TAG');
-        return created;
+    private async lockAccounts(tx: PrismaTxClient, projectId: number, ids: number[]) {
+        // Lock both sides in a stable order even for simultaneous reverse transfers.
+        for (const id of [...ids].sort((a,b) => a - b)) {
+            if (!id) throw new NotFoundError('CASHBOX')
+            const rows = await tx.$queryRaw<{ id: number }[]>`
+                SELECT c.id FROM cashbox c JOIN project p ON p.id=c.project_id
+                WHERE c.id=${id} AND p.id=${projectId} AND c."archivedAt" IS NULL AND p."archivedAt" IS NULL
+                FOR UPDATE OF c FOR SHARE OF p`
+            if (!rows.length) throw new NotFoundError('CASHBOX')
+        }
     }
 
-    private async createTransaction(tx: PrismaTxClient, data: transactionData) {
-        const transaction = await tx.transaction.create({
-            data,
-            include: {
-                tag: true
-            }
-        })
-        if (!transaction) throw new NotCreatedError('TRANSACTION');
-
-        return transaction;
+    private async write(tx: PrismaTxClient, data: Pick<Transaction, 'amount'|'type'|'authorId'|'cashboxId'|'description'|'tagId'>) {
+        const balance = data.type === 'income' ? { increment: data.amount } : { decrement: data.amount }
+        await tx.cashbox.update({ where: { id: data.cashboxId }, data: { balance } })
+        return tx.transaction.create({ data, include: { tag: true } })
     }
 
-    private async createTransfer(tx: PrismaTxClient, expenseId: number | null, incomeId: number | null) {
-        const transfer = await tx.transfer.create({
-            data: {
-                expenseId,
-                incomeId
-            }
-        })
-        if (!transfer) throw new NotCreatedError('TRANSFER');
-        return transfer;
-    }
-
-    private async checkCashboxExist(tx: PrismaTxClient, id: number, projectId: number) {
-        const exist = await tx.cashbox.findFirst({
-            where: {
-                id,
-                projectId
-            }
-        });
-
-        if (!exist) throw new NotFoundError('CASHBOX');
-    }
-
-    private async decrementCashboxBalance(tx: PrismaTxClient, id: number, projectId: number, amount: DecimalType | number) {
-        await this.checkCashboxExist(tx, id, projectId);
-
-        const cashbox = await tx.cashbox.update({
-            where: {
-                id,
-                projectId
-            },
-            data: {
-                balance: {
-                    decrement: amount
+    private async execute(projectId: number, authorId: number, key: string | undefined, command: unknown[], action: (tx: PrismaTxClient) => Promise<Leg[]>) {
+        if (key !== undefined && !/^[!-~]{1,128}$/.test(key)) throw new AppError('INVALID_KEY', 422)
+        const fingerprint = createHash('sha256').update(JSON.stringify(command)).digest('hex')
+        return db.$transaction(async tx => {
+            if (key) {
+                const scope = JSON.stringify([authorId, key])
+                await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0))`
+                const record = await tx.ledgerRequest.findUnique({ where: { authorId_key: { authorId, key } } })
+                if (record && record.expiresAt.getTime() > Date.now()) {
+                    if (record.fingerprint !== fingerprint) throw new AppError('IDEMPOTENCY_CONFLICT', 409, 'Different command')
+                    return JSON.parse(record.result) as Leg[]
                 }
             }
-        })
-
-        return cashbox;
-    }
-
-    private async incrementCashboxBalance(tx: PrismaTxClient, id: number, projectId: number, amount: DecimalType | number) {
-        await this.checkCashboxExist(tx, id, projectId);
-
-        const cashbox = await tx.cashbox.update({
-            where: {
-                id,
-                projectId
-            },
-            data: {
-                balance: {
-                    increment: amount
-                }
+            const legs = await action(tx)
+            if (key) {
+                const data = { fingerprint, result: JSON.stringify(legs), expiresAt: new Date(Date.now() + retention) }
+                await tx.ledgerRequest.upsert({ where: { authorId_key: { authorId, key } }, create: { authorId, key, ...data }, update: data })
             }
+            await tx.balanceEvent.createMany({ data: legs.map(leg => ({ projectId, cashboxId: leg.cashboxId })) })
+            return legs
         })
-
-        return cashbox;
     }
 
-    private async execute(hadler: (tx: PrismaTxClient) => Promise<any>) {
-        return db.$transaction(hadler);
+    private async getFirstTagOrCreate(tx: PrismaTxClient, projectId: number, tag?: TransactionTag) {
+        if (!tag) return
+        if (tag.id !== undefined) {
+            const owned = await tx.transactionTag.findFirst({
+                where: { projectId, OR: [{ id: tag.id }, { legacyId: tag.id }] }
+            })
+            if (!owned) throw new NotFoundError('TAG')
+            return owned
+        }
+        const title = tag.title?.trim()
+        if (!title) throw new AppError('INVALID_TAG', 422)
+        return tx.transactionTag.upsert({
+            where: { projectId_title: { projectId, title } },
+            create: { projectId, title }, update: { title }
+        })
     }
 }

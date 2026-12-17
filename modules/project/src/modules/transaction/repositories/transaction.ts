@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { DirectoryService } from "@services/DirectoryService";
 import { TransactionEntity } from "../entities/Transaction";
 import { Transaction } from "../types";
@@ -13,7 +14,7 @@ export class TransactionRepository {
         return new TransactionEntity(data);
     }
 
-    public async findByFilter(filter: any, include?: any) {
+    public async findByFilter(filter: Prisma.TransactionWhereInput, include?: Prisma.TransactionInclude) {
         const data = await this.base.getByFields(filter, include);
         
         return data.map((t: Transaction) => new TransactionEntity(t))
@@ -35,8 +36,4 @@ export class TransactionRepository {
         }
     }
 
-    public async create(body: any) {
-        const data = await this.base.createItem(body)
-        return new TransactionEntity(data);
-    }
 }

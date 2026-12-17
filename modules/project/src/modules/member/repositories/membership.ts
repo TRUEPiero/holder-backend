@@ -6,9 +6,9 @@ export class MembershipRepository {
     constructor(private base: DirectoryService<'projectMember'>) {}
 
     
-    public async findById(id: number) {
-        const include = {user: true, role: true};
-        const data = await this.base.getFirstByFields({id}, include);
+    public async findById(id: number, projectId?: number) {
+        const include = {user: { select: { id: true, name: true, status: true, email: true, telegram: true, telegramId: true } }, role: true};
+        const data = await this.base.getFirstByFields({id, projectId, isDeleted: false}, include);
         if(!data) return null;
 
         return new MemberEntity(data);        
@@ -16,7 +16,7 @@ export class MembershipRepository {
 
     public async findByProjectId(projectId: number) {
         const filter = {
-            projectId
+            projectId, isDeleted: false
         };
 
         const include = {
@@ -37,7 +37,7 @@ export class MembershipRepository {
     async findWithPagination(parameters: any) {
         const preparedParam = {
             ...parameters,
-            include: {user: true, role: true}
+            include: {user: { select: { id: true, name: true, status: true, email: true, telegram: true, telegramId: true } }, role: true}
         }
 
         const paginationData = await this.base.getWithPagination(preparedParam); 

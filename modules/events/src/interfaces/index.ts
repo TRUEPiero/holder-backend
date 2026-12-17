@@ -1,5 +1,5 @@
 interface EventHandler {
-    execute(): Promise<void>
+    execute(tx: import('@prisma/client').Prisma.TransactionClient): Promise<void>
 } 
 
 export {

@@ -1,6 +1,5 @@
 import { InlineKeyboard } from "grammy";
 import { CommonKeyboard } from "./common";
-import { EntityType } from "../types";
 import { SettingEntity } from "../../project/src/modules/setting/entities/Setting";
 
 export class SettingKeyboard {
@@ -10,9 +9,7 @@ export class SettingKeyboard {
         keyboard.text('Пользователи', 'member_page_1')
                 .text('Переименовать', 'project_rename')
 
-        const settings = await this.commonSettings('project', data);
-
-        keyboard.append(settings, CommonKeyboard.back())
+        keyboard.append(CommonKeyboard.back())
         return InlineKeyboard.from(keyboard)
     }
 
@@ -22,9 +19,7 @@ export class SettingKeyboard {
         
         keyboard.text('Переименовать', 'cashbox_rename')
 
-        const settings = await this.commonSettings('cashbox', data);
-
-        keyboard.append(settings, CommonKeyboard.back())
+        keyboard.append(CommonKeyboard.back())
         return InlineKeyboard.from(keyboard)
     }
 
@@ -32,15 +27,4 @@ export class SettingKeyboard {
         return new InlineKeyboard();
     }
 
-    private static async commonSettings(entity: EntityType, data: SettingEntity[]) {
-        const keyboard = new InlineKeyboard();
-                
-        data.forEach((setting, index) => {
-            const key = keyboard.text(`Edit ${setting.getTitle()}`, `${entity}_setting_${setting.getId()}`)
-
-            if(index++ && index++ % 3 === 0) key.row();
-        })
-
-        return keyboard;
-    }
 }

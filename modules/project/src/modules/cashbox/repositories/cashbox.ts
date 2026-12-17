@@ -18,13 +18,13 @@ export class CashboxRepository {
             id: 'asc'
         }
 
-        const data = await this.base.getByFields({ projectId }, {}, orderBy);
+        const data = await this.base.getByFields({ projectId, archivedAt: null }, {}, orderBy);
         return data.map((p: Cashbox) => new CashboxEntity(p));
     }
 
     async findDetailed(filter: any):Promise<CashboxEntity|null> {
         const data = await this.base.getFirstByFields(
-            filter,
+            { ...filter, archivedAt: null },
             {
                 transactions: true,
                 plans: {
@@ -45,7 +45,7 @@ export class CashboxRepository {
     }
 
     async findWithPagination(parameters: PaginationParam) {
-        const paginationData = await this.base.getWithPagination(parameters); 
+        const paginationData = await this.base.getWithPagination({ ...parameters, fieldFilter: { ...parameters.fieldFilter, archivedAt: null } });
         const { currentPage, totalPages, totalItems, hasNextPage } = paginationData;
         
         const items = paginationData.items.map((p: Cashbox) => new CashboxEntity(p));
@@ -73,7 +73,7 @@ export class CashboxRepository {
     }
 
     async delete(id: number): Promise<CashboxEntity | null> {
-        const deleted = await this.base.deleteItem(id);
+        const deleted = await this.base.updateItem(id, { archivedAt: new Date() });
         if(!deleted) return null;
         return new CashboxEntity(deleted);
     }

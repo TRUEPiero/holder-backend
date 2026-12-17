@@ -18,7 +18,7 @@ interface BaseService<K extends keyof ServiceMap> {
 interface EntityService<K extends keyof ServiceMap> extends BaseService<K> {
     userService: typeof userService
     getItem(ctx: BotContext): Promise<any>
-    getList(filter: any): Promise<any>
+    getList(filter: any, ctx: BotContext): Promise<any>
     create(ctx: BotContext): any
     update(ctx: BotContext): any
     delete(ctx: BotContext): any

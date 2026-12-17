@@ -8,7 +8,8 @@ export class SettingGroupService {
         private entityService: SettingsOwner
     ) {}
 
-    public async getAll(entityId: number, user: UserEntity) {
+    public async getAll(entityId: number, user: UserEntity, parentId?: number) {
+        await this.entityService.getById(entityId, user, parentId);
         return await this.getGroups(entityId, user, {});
     }
 

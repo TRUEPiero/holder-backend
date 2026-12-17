@@ -1,0 +1,80 @@
+services:
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    mem_limit: 96m
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      retries: 20
+  pg-test:
+    mem_limit: 256m
+    image: postgres:15
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: holder_test
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - ./tests:/checks:ro
+      - ./prisma/migrations:/migrations:ro
+      - ./backups/${COMPOSE_PROJECT_NAME}:/backups
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test", "-d", "holder_test"]
+      interval: 2s
+      retries: 30
+  redis-test:
+    mem_limit: 96m
+    image: redis:8
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+  suite:
+    image: oven/bun:1.4.5
+    mem_limit: 640m
+    working_dir: /app
+    volumes:
+      - deps:/app/node_modules
+      - ./package.json:/app/package.json:ro
+      - ./bun.lock:/app/bun.lock:ro
+      - ./prisma:/app/prisma:ro
+      - ./prisma.config.ts:/app/prisma.config.ts:ro
+      - ./tsconfig.json:/app/tsconfig.json:ro
+      - ./src:/app/src:ro
+      - ./modules:/app/modules:ro
+      - ./tests:/app/tests:ro
+      - ./scripts:/app/scripts:ro
+    environment:
+      DATABASE_URL: postgresql://test:test@pg-test:5432/holder_test
+      REDIS_URL: redis://redis-test:6379
+      NODE_ENV: test
+      JWT_SECRET: test-only-holder-session-secret
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_SECURE: "false"
+      SMTP_FROM: holder@example.test
+    depends_on:
+      mailpit: {condition: service_healthy}
+      pg-test: {condition: service_healthy}
+      redis-test: {condition: service_healthy}
+    command: sh -ec "bun tests/guard.ts && bun run prisma:deploy && bun test tests"
+  install:
+    image: oven/bun:1.4.5
+    mem_limit: 640m
+    working_dir: /app
+    networks: [download]
+    volumes:
+      - deps:/app/node_modules
+      - ./package.json:/app/package.json:ro
+      - ./bun.lock:/app/bun.lock:ro
+      - ./prisma:/app/prisma:ro
+    environment:
+      DATABASE_URL: postgresql://test:test@pg-test:5432/holder_test
+    command: sh -ec "bun install --frozen-lockfile && bunx prisma generate"
+volumes:
+  deps:
+networks:
+  download:
+  default:
+    internal: true

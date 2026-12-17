@@ -58,7 +58,7 @@ class EntityController {
             fieldFilter: this.config.getFilter(ctx)
         }
     
-        const data = await this.service.getList(filter)
+        const data = await this.service.getList(filter, ctx)
 
         data.items.forEach((i: PaginationItem) => {
             i.title = this.config.getTitleKey(i);
@@ -86,7 +86,7 @@ class EntityController {
             isChoice: true
         };
     
-        const data = await this.service.getList(params)
+        const data = await this.service.getList(params, ctx)
         
         data.items.forEach((i: PaginationItem) => {
             i.title = this.config.getTitleKey(i);

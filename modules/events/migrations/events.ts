@@ -1,40 +1,15 @@
-import db from "@common/prisma";
-import fs from 'fs';
-import { HandlersRegister } from "../src/register";
-import { register } from "../src/cron";
+import db from '@common/prisma'
+import events from './json/events.json'
 
-type Event = {
-    active: boolean,
-    schelude: string,
-    entity: string,
-    action: string,
-    priority: number
+export async function initializeEvents() {
+    await db.$transaction(async tx => {
+        await tx.$executeRaw`LOCK TABLE events IN SHARE ROW EXCLUSIVE MODE`
+        for (const { schelude, ...event } of events) {
+            const { entity, action } = event
+            if (await tx.events.findFirst({ where: { entity, action } })) continue
+            await tx.events.create({ data: { ...event, schedule: schelude } })
+        }
+    })
 }
 
-function getJsonObject(): Event[] {
-    const filePath = `./modules/events/migrations/json/events.json`;
-    const content = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-
-    return content
-}
-
-export async function main() {
-    const events = getJsonObject();
-
-    const handlres = new HandlersRegister();
-
-    for(const event of events) {
-        const created = await db.events.create({
-            data: event
-        })
-
-        if(!created.active) continue;
-
-        const handler = handlres.get(`${created.entity}.${created.action}`);
-        if(!handler) continue;
-
-        await register(created.schelude, handler)
-    }
-}
-
-await main();
+if (import.meta.main) await initializeEvents().finally(() => db.$disconnect())

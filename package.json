@@ -1,17 +1,19 @@
 {
   "name": "holder-backend",
+  "packageManager": "bun@1.4.5",
   "version": "1.0.50",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "bun tests/run.ts",
     "dev": "bun run --watch src/index.ts",
     "bot:start": "bun run --watch modules/bot/index.ts",
     "prisma:generate": "bunx prisma generate",
-    "prisma:push": "bunx prisma db push --force-reset",
+    "prisma:deploy": "bun scripts/deploy.ts",
+    "prisma:reset:test": "bun tests/guard.ts && bunx prisma db push --force-reset",
     "migrate:events": "bun run modules/events/migrations/events.ts",
-    "migrate:auth": "bun run modules/user/migrations/user.ts",
-    "migrate:project": "bun run modules/project/migrations/project_seed.ts && bun run modules/project/migrations/project_settings.ts && bun run modules/project/migrations/permissions.ts",
-    "migrate:all": "bun run migrate:auth && bun run migrate:project && bun run migrate:events",
-    "gpm": "bun run prisma:generate && bun run prisma:push && bun run migrate:all"
+    "seed:demo": "bun modules/user/migrations/user.ts",
+    "migrate:project": "bun run modules/project/migrations/project_settings.ts && bun run modules/project/migrations/permissions.ts",
+    "migrate:all": "bun run migrate:project && bun run migrate:events",
+    "gpm": "bun run prisma:generate && bun run prisma:deploy"
   },
   "dependencies": {
     "@elysiajs/cors": "^1.4.0",
@@ -34,6 +36,6 @@
   "devDependencies": {
     "@types/node": "^25.0.9",
     "@types/pg": "^8.20.0",
-    "bun-types": "latest"
+    "bun-types": "1.3.13"
   }
 }

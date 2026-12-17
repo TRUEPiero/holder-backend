@@ -10,14 +10,14 @@ export class UserSettingValuesService {
         const settings = [];
         for (const setting of data) {
             const filter = {
-                cashboxId_settingId: {
-                    cashboxId: id,
+                userId_settingId: {
+                    userId: id,
                     settingId: setting.id
                 }
             }
 
             const create = {
-                cashboxId: id,
+                userId: id,
                 settingId: setting.id,
                 value: setting.value
             }

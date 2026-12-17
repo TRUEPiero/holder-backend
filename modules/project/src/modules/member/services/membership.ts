@@ -2,7 +2,7 @@ import { AlreadyExistError, NotCreatedError, NotDeletedError, NotFoundError, Not
 import { UserEntity } from "../../../../../user/src/modules/user/entities/User";
 import { ProjectService } from "../../project/services";
 import { MembershipRepository } from "../repositories/membership";
-import { CasheService } from "@services/CasheService";
+import { CacheService } from "@services/CacheService";
 import { MemberRoleService } from "./role";
 import { CRUD } from "../../../interfaces/Crud";
 
@@ -12,13 +12,18 @@ export class MembershipService extends CRUD{
         private repo: MembershipRepository,
         private projectService: ProjectService,
         private memberRoleService: MemberRoleService,
-        private cashe: CasheService
+        private cache: CacheService
     ) {
         super()
     };
 
-    public async getById(id: number) {
-        const member = await this.repo.findById(id);
+    public async getById(id: number, actor?: UserEntity, projectId?: number) {
+        if (actor) {
+            if (!projectId) throw new NotFoundError("PROJECT")
+            await this.projectService.authorize(projectId, actor, "member:read")
+        }
+        if (!id) throw new NotFoundError("MEMBER")
+        const member = await this.repo.findById(id, projectId);
         if(!member) throw new NotFoundError("MEMBER");
         return member;
     }
@@ -47,13 +52,14 @@ export class MembershipService extends CRUD{
             if(!exist.getIsDeleted()) throw new AlreadyExistError('MEMBER');
 
             const updateData = {
+                roleId: (await this.memberRoleService.getDefault()).id,
                 isDeleted: false
             }
 
             const updated = await this.repo.update(exist.getId(), updateData);
             if(!updated) throw new NotCreatedError('MEMBER');
 
-            await this.cashe.del(`project:${projectId}`);
+            await this.cache.del(`project:${projectId}`);
 
             return updated;
         };
@@ -67,7 +73,7 @@ export class MembershipService extends CRUD{
         })
         if(!member) throw new NotCreatedError('MEMBER');
 
-        await this.cashe.del(`project:${projectId}`);
+        await this.cache.del(`project:${projectId}`);
 
         const detail = await this.getById(member.getId());
         return detail;
@@ -84,7 +90,7 @@ export class MembershipService extends CRUD{
         const res = await this.repo.update(memberId, updated);
         if(!res) throw new NotUpdatedError("MEMBER");
         
-        await this.cashe.del(`project:${projectId}`);
+        await this.cache.del(`project:${projectId}`);
         
         const detail = await this.getById(res.getId());
         return detail;
@@ -103,7 +109,7 @@ export class MembershipService extends CRUD{
         const deleted = await this.repo.softDelete(memberId, deleteData);
         if(!deleted) throw new NotDeletedError("MEMBER");
 
-        await this.cashe.del(`project:${projectId}`);
+        await this.cache.del(`project:${projectId}`);
 
         return deleted;
     }

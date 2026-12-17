@@ -50,6 +50,7 @@ enum PermissionSetting {
 }
 
 model User {
+  sessionVersion Int @default(0)
   id       Int        @id @default(autoincrement())
   name     String
   password String
@@ -90,13 +91,15 @@ model RegisterVerify {
 }
 
 model Project {
+  tags TransactionTag[]
+  archivedAt DateTime?
   id    Int    @id @default(autoincrement())
   title String
 
   settings ProjectSettings[]
 
   ownerId Int  @map("owner_id")
-  owner   User @relation(name: "ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  owner   User @relation(name: "ProjectOwner", fields: [ownerId], references: [id], onDelete: Restrict)
 
   cashboxes Cashbox[]
   members   ProjectMember[]
@@ -193,6 +196,7 @@ model ProjectInvite {
 }
 
 model Cashbox {
+  archivedAt DateTime?
   id          Int     @id @default(autoincrement())
   title       String
   description String?
@@ -203,7 +207,7 @@ model Cashbox {
   plans CashboxBudget[]
 
   projectId Int     @map("project_id")
-  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
 
   transactions Transaction[]
 
@@ -221,7 +225,7 @@ model CashboxBudget {
   description String?
 
   cashboxId Int
-  cashbox Cashbox @relation(fields: [cashboxId], references: [id], onDelete: Cascade)
+  cashbox Cashbox @relation(fields: [cashboxId], references: [id], onDelete: Restrict)
 
   amount Decimal
 
@@ -247,10 +251,10 @@ model Transaction {
   tag TransactionTag? @relation(fields: [tagId], references: [id], onDelete: SetNull)
 
   authorId Int  @map("author_id")
-  author   User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  author   User @relation(fields: [authorId], references: [id], onDelete: Restrict)
 
   cashboxId Int     @map("cashbox_id")
-  cashbox   Cashbox @relation(fields: [cashboxId], references: [id], onDelete: Cascade)
+  cashbox   Cashbox @relation(fields: [cashboxId], references: [id], onDelete: Restrict)
 
   transferExpense Transfer? @relation(name: "TransferExpense") 
   transferIncome Transfer? @relation(name: "TransferIncome")
@@ -260,12 +264,18 @@ model Transaction {
   createdAt DateTime @default(now())
 
   @@index([id, cashboxId, tagId])
+  @@index([cashboxId, createdAt, id])
   @@map("transaction")
 }
 
 model TransactionTag {
   id    Int    @id @default(autoincrement())
-  title String @unique
+  title String
+  projectId Int?
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  legacyId Int?
+  @@unique([projectId, title])
+  @@unique([projectId, legacyId])
 
   transactions Transaction[]
 
@@ -384,7 +394,7 @@ model Events {
 
   active Boolean
 
-  schelude String
+  schedule String @map("schelude")
   entity String
   action String
 
@@ -394,4 +404,55 @@ model Events {
   updatedAt DateTime @updatedAt
 
   @@map("events")
+}
+
+model Confirmation {
+  id       String @id
+  hash     String
+  version  Int @default(0)
+  attempts Int @default(0)
+  expires  DateTime
+
+  @@map("confirmation")
+}
+
+model ConfirmationLimit {
+  bucket String @id
+  sent   DateTime[]
+
+  @@map("confirmation_limit")
+}
+
+model LedgerRequest {
+  authorId Int
+  key String
+  fingerprint String
+  result String
+  expiresAt DateTime
+  @@id([authorId, key])
+  @@index([expiresAt])
+  @@map("ledger_request")
+}
+
+model BalanceEvent {
+  id Int @id @default(autoincrement())
+  projectId Int
+  cashboxId Int
+  attempts Int @default(0)
+  nextAt DateTime @default(now())
+  state String @default("pending")
+  @@index([state, nextAt])
+  @@map("balance_event")
+}
+
+model JobRun {
+  job String
+  period DateTime
+  attempts Int @default(1)
+  leaseUntil DateTime
+  completedAt DateTime?
+  lastError String?
+
+  @@id([job, period])
+  @@map("job_run")
 }

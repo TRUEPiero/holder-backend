@@ -1,61 +1,37 @@
-import { AlreadyExistError, NotCreatedError, NotFoundError, NotUpdatedError } from "@common/errors";
-import { UserService } from "../../../../../user/src/modules/user/services";
-import { InviteRepository } from "../repositories/invite";
-import { MembershipService } from "./membership";
-import { getExpiredDate } from "../../../../../../src/helpers/expiredDate";
-import { UserEntity } from "../../../../../user/src/modules/user/entities/User";
-import { ProjectService } from "../../project/services";
+import { AppError } from '@common/errors'
+import { MailService } from '../../../../../user/src/lib/mail'
+import { Confirmations } from '../../../../../user/src/common/services/confirmation'
+import { UserService } from '../../../../../user/src/modules/user/services'
+import { UserEntity } from '../../../../../user/src/modules/user/entities/User'
+import { ProjectService } from '../../project/services'
+import { MembershipService } from './membership'
 
 export class ProjectInviteService {
-    constructor(
-        private inviteRepo: InviteRepository,
-        private userService: UserService,
-        private memberService: MembershipService,
-        private projectService: ProjectService
-    ) {}
+    constructor(private codes: Confirmations, private users: UserService,
+        private members: MembershipService, private projects: ProjectService, private mail: MailService) {}
 
-    public async getByFilter(filter: any) {
-        return await this.inviteRepo.findByFields(filter);
+    async sendInviteToUser(projectId: number, email: string, user: UserEntity) {
+        await this.projects.authorize(projectId, user, 'member:invite')
+        await this.users.getUserByEmail(email)
+        return this.codes.issue({ purpose: 'invite', address: email, projectId }, 'user:' + user.getId(),
+            code => this.mail.send(email, 'Приглашение в проект Holder №' + projectId, code), user.getId())
     }
 
-    public async sendInviteToUser(projectId: number, email: string, user: UserEntity) { 
-        await this.projectService.authorize(projectId, user, 'member:invite');
-
-        await this.userService.getUserByEmail(email);
-
-        const invite = await this.getByFilter({email, projectId});
-        if(invite && invite.isActive()) throw new AlreadyExistError("INVITE");
-
-        const code = this.generateCode();
-        const createdInvite = await this.inviteRepo.create({
-            email,
-            code,
-            expiredAt: getExpiredDate(),
-            projectId
-        });
-
-        if(!createdInvite) throw new NotCreatedError("INVITE");
-
-        return true;
-    }
-
-    public async acceptInvite(projectId: number, code: string, user: UserEntity) {
-        const invite = await this.getByFilter({code, projectId});
-        if(!invite || !invite.isActive()) throw new NotFoundError("INVITE");
-        if(invite.getEmail() !== user.getEmail()) throw new NotFoundError("INVITE");
-
-        invite.setChecked();
-
-        const updated = await this.inviteRepo.update(
-            {code}, 
-            invite.response()
-        )
-        if(!updated) throw new NotUpdatedError("INVITE");
-
-        return await this.memberService.create(user, {}, projectId);
-    }
-
-    private generateCode() {
-        return Math.floor(10000 + Math.random() * 90000).toString();
+    async acceptInvite(projectId: number, code: string, user: UserEntity) {
+        const userId = user.getId()
+        const member = await this.codes.consume({ purpose: 'invite', address: user.getEmail(), projectId }, code,
+            async (tx, inviterId) => {
+                const inviter = await this.users.getById(inviterId)
+                await this.projects.authorize(projectId, inviter, 'member:invite')
+                const where = { projectId_userId: { projectId, userId } }
+                const current = await tx.projectMember.findUnique({ where })
+                if (current && !current.isDeleted) throw new AppError('ALREADY_MEMBER', 409)
+                const role = await tx.memberRole.findUniqueOrThrow({ where: { name: 'viewer' } })
+                return tx.projectMember.upsert({
+                    where, create: { projectId, userId, roleId: role.id },
+                    update: { isDeleted: false, roleId: role.id }
+                })
+            })
+        return this.members.getById(member.id)
     }
 }

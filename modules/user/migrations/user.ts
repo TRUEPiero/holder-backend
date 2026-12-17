@@ -1,31 +1,14 @@
-import db from "@common/prisma"
-import { hashPassword } from "../src/lib/password"
+import db from '@common/prisma'
+import { hashPassword } from '../src/lib/password'
 
-const hash =  async (password: string) =>  await hashPassword(password)
-
-await db.user.createMany({
-    data: [
-        {
-            email: 'admin@test.su',
-            name: 'Admin',
-            password: await hash('adminuser'),
-            telegram: 'truepiero',
-            telegramId: '1026044206',
-            status: 'enterprise',
-        },
-        {
-            email: 'demo@test.su',
-            name: 'Demo',
-            password: await hash('demouser'),
-            telegram: 'holder_manage_bot',
-
-            status: 'trial',
-        },
-        {
-            email: 'test@test.su',
-            name: 'Test',
-            password: await hash('demouser'),
-            status: 'personal',
-        },
-    ]
+const password = process.env.DEMO_PASSWORD
+if (process.env.NODE_ENV !== 'development' || !password || password.length < 16) {
+    throw new Error('Demo requires development and DEMO_PASSWORD (16+ characters)')
+}
+await db.user.create({
+    data: {
+        email: 'demo@example.test', name: 'Demo', status: 'trial',
+        password: await hashPassword(password)
+    }
 })
+await db.$disconnect()

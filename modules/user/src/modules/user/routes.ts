@@ -8,7 +8,18 @@ const {userService} = container;
 export const UserController = new Elysia({
     prefix: '/user'
 })
+.post('/password/reset/send', ({ body, request, server }) =>
+    userService.sendResetPassword(body.email, server?.requestIP(request)?.address ?? 'unknown'), schema.sendReset)
+
+.post('/password/reset/check', ({ body }) =>
+    userService.checkResetPassword(body.email, body.verify_code, body.password), schema.resetPassword)
+
 .derive(deriveUser)
+
+.post('/telegram/link', async ({ user, body, set }) => {
+    set.headers['cache-control'] = 'no-store'
+    return { data: await userService.telegramLink(user, body.confirmReplacement === true) }
+}, schema.telegramLink)
 
 .get('/me', async ({user}) => {
     return {data: user.response()}
@@ -18,11 +29,3 @@ export const UserController = new Elysia({
     const entity = await userService.update(user, body);
     return {data: entity.response()}
 }, schema.updateUser)
-
-.post('/password/reset/send', async() => {
-    return await userService.sendResetPassword();
-}, schema.resetPassword)
-
-.post('/password/reset/check', async() => {
-    return await userService.checkResetPassword();
-}, schema.resetPassword)

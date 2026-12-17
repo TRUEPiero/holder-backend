@@ -6,7 +6,7 @@ import { AuthTokenService } from '../../common/services/token';
 import { AuthCookieService } from '../../common/services/cookie';
 import { SessionService } from '../../common/services/session';
 
-const {registerService, casheService} = container;
+const {registerService, cacheService} = container;
 
 export const RegisterController = new Elysia({
     prefix: '/register'
@@ -20,7 +20,7 @@ export const RegisterController = new Elysia({
 
     const tokenService = new AuthTokenService(jwt);
     const sessionService = new SessionService(
-        casheService,
+        cacheService,
         tokenService
     )
 
@@ -33,14 +33,14 @@ export const RegisterController = new Elysia({
     return {data: user.response()}
 }, schema.register)
 
-.post('/send', async({body: {email}}) => {
-    return await registerService.sendVerify(email);
+.post('/send', async({body: {email}, server, request}) => {
+    return await registerService.sendVerify(email, server?.requestIP(request)?.address ?? "unknown");
 }, schema.sendVerify)
 
 .post('/check', async({body: {email, verify_code}}) => {
     const verify = await registerService.checkVerify(email, verify_code)
 
-    return {data: verify.response()}
+    return {data: verify}
 }, schema.checkVerify)
 
 

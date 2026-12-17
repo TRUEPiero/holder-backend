@@ -1,3 +1,4 @@
+import { Money } from '../../project/src/modules/cashbox/entities/Money'
 import { InlineKeyboard } from "grammy";
 import { Scene } from "grammy-scenes";
 import { BotContext } from "../core/context";
@@ -135,13 +136,12 @@ scene.wait('wait_amount').on(['message:text', 'callback_query'], async(ctx) => {
     const exit = await responseToCancel(ctx, choice);
     if(exit) return;
     
-    const amount = Number(ctx.message?.text);
-
-    if(!amount) {
-        ctx.scene.goto('enter_amount');
+    try {
+        ctx.session.entityData.amount = new Money((ctx.message?.text ?? '').trim().replace(',', '.')).get().toFixed()
+    } catch {
+        ctx.scene.goto('enter_amount')
+        return
     }
-
-    ctx.session.entityData.amount = amount;
     ctx.scene.resume();
 })
 

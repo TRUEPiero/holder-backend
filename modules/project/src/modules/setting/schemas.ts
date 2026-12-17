@@ -22,6 +22,7 @@ export const schema = {
     },
 
     groups: {
+        query: t.Object({ pid: t.Optional(t.Number()) }),
         params: t.Object({
             entity: t.String(),
             eid: t.Number()

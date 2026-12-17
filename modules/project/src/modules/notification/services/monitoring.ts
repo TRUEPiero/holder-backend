@@ -1,6 +1,5 @@
 import { UserEntity } from "../../../../../user/src/modules/user/entities/User";
 import { UserService } from "../../../../../user/src/modules/user/services";
-import { BudgetService } from "../../budget/services";
 import { NotificationService } from "./notify";
 import { ProjectService } from "../../project/services";
 import { SettingService } from "../../setting/services/setting";
@@ -13,7 +12,6 @@ export class MonitoringService {
         private cashboxService: CashboxService,
         private cashboxSettingService: SettingService,
         private projectSettingService: SettingService,
-        private budgetService: BudgetService,
         private notificationService: NotificationService
     ) {}
 
@@ -21,9 +19,6 @@ export class MonitoringService {
         const cashbox = await this.cashboxService.getById(cashboxId, user, projectId);
         const curBalance = cashbox.getBalance();
         
-        const activeBudget = await this.budgetService.getActive(cashboxId, user, projectId);
-
-        if(!activeBudget) return;
 
         const projectSettings = await this.projectSettingService.getAll(projectId, user);
         const doNotifyGlobal = projectSettings.find(i => i.code  === 'notification');
@@ -41,12 +36,13 @@ export class MonitoringService {
             !doNotify || 
             !doNotify.value || 
             !notifyAmount || 
-            !notifyAmount.value
+            notifyAmount.value == null
         ) return;
         
         const project = await this.projectService.getById(projectId);
         const projectOwner = await this.userService.getById(project.getOwner());
 
+        if (!projectOwner.getTelegramId()) return
         if(curBalance.lt(0)) {
             await this.notificationService.notifyAboutNegativeBalance(projectOwner, cashbox);
         } else if(curBalance.lte(notifyAmount.value)) {

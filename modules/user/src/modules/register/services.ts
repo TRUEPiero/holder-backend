@@ -1,95 +1,26 @@
-import { MailService } from "../../lib/mail";
-import { RegisterRepository } from "./repository";
-import { UserService } from "../user/services";
-import { AlreadyExistError, NotFoundError, NotUpdatedError } from "@common/errors";
-import { getExpiredDate } from "../../../../../src/helpers/expiredDate";
-import { randomUUID } from 'crypto';
-import { GetFilter, RegisterData } from "./types";
-import { AlreadyCheckedError } from "./errors";
+import { MailService } from "../../lib/mail"
+import { UserService } from "../user/services"
+import { Confirmations } from "../../common/services/confirmation"
+import { hashPassword } from "../../lib/password"
+import type { RegisterData } from "./types"
 
 export class RegisterService {
-    constructor(
-        private repo: RegisterRepository,
-        private userService: UserService,
-        private mailService: MailService
-    ) {}
+    constructor(private codes: Confirmations, private users: UserService, private mail: MailService) {}
 
-    public async getVerify(filter: GetFilter) {
-        const verify = await this.repo.getByFilter(filter);
-        return verify;
+    async sendVerify(email: string, source: string) {
+        await this.users.exist(email)
+        return this.codes.issue({ purpose: 'register', address: email }, source,
+            code => this.mail.send(email, 'Регистрация в Holder', code))
     }
 
-    public async registerNewUser(data: RegisterData) {
-        const {verify_code, ...createData} = data;
-
-        const verify = await this.getVerify({
-            email: createData.email,
-            verifyToken: verify_code,
-        });
-
-        if(!verify?.checked()) throw new NotFoundError('VERIFY');
-
-        const user = await this.userService.create(createData);
-
-        await this.repo.delete(verify.getId());
-
-        return user;
+    checkVerify(email: string, code: string) {
+        return this.codes.verifyRegistration(email, code)
     }
 
-    public async sendVerify(email: string) {
-        await this.userService.exist(email);
-
-        const verify = await this.getVerify({email});
-        if(verify && verify.isActive()) throw new AlreadyExistError('VERIFY');
-        if(verify && verify.checked()) throw new AlreadyCheckedError();
-
-        const code = this.generateCode();
-
-        await this.repo.create(
-            {
-                email,
-                code,
-                expiredAt: getExpiredDate(),
-            }
-        );
-
-        const params = {
-            intro: 'content'
-        };
-
-        const user = {
-            login: email,
-            name: 'Guest'
-        }
-
-        // await this.mailService.send(params, `Header`, user)
-        
-        return true
-    }
-
-    public async checkVerify(email: string, code: string) {
-        const verify = await this.getVerify({email, code});
-        if (!verify || !verify.isActive()) throw new NotFoundError("VERIFY");
-
-        verify.setChecked()
-
-        const {isChecked, expiredAt} = verify.response()
-        const token = randomUUID();
-
-        const updated = await this.repo.update(
-            {code}, 
-            {
-                isChecked,
-                expiredAt,
-                verifyToken: token
-            }
-        )
-        if(!updated) throw new NotUpdatedError("VERIFY");
-
-        return updated;
-    }
-
-    private generateCode() {
-        return Math.floor(10000 + Math.random() * 90000).toString();
+    async registerNewUser({ email, name, password, verify_code }: RegisterData) {
+        const hash = await hashPassword(password)
+        const user = await this.codes.consume({ purpose: 'signup', address: email }, verify_code,
+            tx => tx.user.create({ data: { email, name, password: hash } }))
+        return this.users.getById(user.id)
     }
 }

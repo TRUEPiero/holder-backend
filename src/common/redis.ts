@@ -9,6 +9,7 @@ export function getRedis(): RedisClientType {
     client = createClient({
         url: process.env.REDIS_URL ?? 'redis://redis:6379',
 
+        disableOfflineQueue: true,
         socket: {
             reconnectStrategy(retries) {
                 return Math.min(retries * 100, 3000);
@@ -35,5 +36,5 @@ export async function initRedis() {
     const redis = getRedis();
 
     if(!redis.isOpen) await redis.connect();
-    await redis.flushAll();
+
 }

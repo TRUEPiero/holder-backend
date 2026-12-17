@@ -6,7 +6,7 @@ class SameIdError extends AppError {
     }
 }
 
-class AlreadyCalceledError extends AppError {
+class AlreadyCanceledError extends AppError {
     constructor() {
         super('TRANSACTIONS_ALREADY_CANCELED', 400, 'transactions already canceled')
     }
@@ -14,5 +14,5 @@ class AlreadyCalceledError extends AppError {
 
 export {
     SameIdError,
-    AlreadyCalceledError
+    AlreadyCanceledError
 }

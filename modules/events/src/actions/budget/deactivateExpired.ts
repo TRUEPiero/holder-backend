@@ -1,10 +1,12 @@
-import { container } from "../../../../containers";
-import { EventHandler } from "../../../src/interfaces";
-
-const { budgetService } = container;
+import type { Prisma } from '@prisma/client'
+import type { EventHandler } from '../../interfaces'
 
 export class deactivateExpiredEvent implements EventHandler {
-    async execute(): Promise<void> {
-        await budgetService.deactivateExpired();
+    async execute(tx: Prisma.TransactionClient) {
+        const now = new Date()
+        await tx.cashboxBudget.updateMany({
+            where: { isActive: true, startDate: { lt: now }, endDate: { lt: now } },
+            data: { isActive: false }
+        })
     }
 }

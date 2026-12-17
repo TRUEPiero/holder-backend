@@ -1,4 +1,4 @@
-import { CasheService } from "@services/CasheService";
+import { CacheService } from "@services/CacheService";
 import { CashboxSettingRepository } from "../repositories/cashbox";
 import { ProjectService } from "../../project/services";
 import { UserEntity } from "../../../../../user/src/modules/user/entities/User";
@@ -7,7 +7,7 @@ export class CashboxSettingValuesService {
     constructor(
         private repo: CashboxSettingRepository,
         private projectService: ProjectService,
-        private cashe: CasheService
+        private cache: CacheService
     ) { }
 
     public async createOrUpdateSetting(id: number, user: UserEntity, data: any[], parentId: number): Promise<any[]> {
@@ -37,7 +37,7 @@ export class CashboxSettingValuesService {
             settings.push(res);
         }
 
-        await this.cashe.del(`project:${parentId}`)
+        await this.cache.del(`project:${parentId}`)
 
         return settings;
     }
