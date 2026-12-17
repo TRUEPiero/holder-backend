@@ -1,6 +1,6 @@
 import { errorSchema } from "@schemas/error";
 import { t } from "elysia";
-import { ResponseObject, ResponseObjects } from "./types";
+import { ResponseActive, ResponseObject, ResponseObjects } from "./types";
 
 export const schema = {
     getActive: {
@@ -8,13 +8,13 @@ export const schema = {
             pid: t.Number(),
             cid: t.Number(),
         }),
-        reponse: t.Object({
-            200: ResponseObject,
+        response: {
+            200: ResponseActive,
             ...errorSchema
-        }),
+        },
         detail: {
             tags: ['Бюджет'],
-            description: 'Получить бюджет по ID счета',
+            description: 'Активный бюджет и рекомендация на день по UTC',
         }
     },
     history: {
@@ -43,13 +43,13 @@ export const schema = {
             endDate: t.Date(),
             amount: t.Union([t.Number(), t.String({ maxLength: 100 })]),
         }),
-        reponse: t.Object({
+        response: {
             200: ResponseObject,
             ...errorSchema
-        }),
+        },
         detail: {
             tags: ['Бюджет'],
-            description: 'Создать план на счет',
+            description: 'Создать бюджет счёта',
         }
     },
     update: {
@@ -66,13 +66,13 @@ export const schema = {
             amount: t.Union([t.Number(), t.String({ maxLength: 100 })]),
             isActive: t.Boolean()
         })),
-        reponse: t.Object({
+        response: {
             200: ResponseObject,
             ...errorSchema
-        }),
+        },
         detail: {
             tags: ['Бюджет'],
-            description: 'Создать план на счет',
+            description: 'Изменить бюджет счёта',
         }
     }
 }

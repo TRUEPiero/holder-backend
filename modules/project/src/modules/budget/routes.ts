@@ -15,7 +15,7 @@ export const BudgetController = new Elysia({
 
 .get('/', async({params: {pid, cid}, user}) => {
     const budget = await budgetService.getActive(cid, user, pid);
-    return {data: budget ? await budgetService.summary(pid, cid, budget) : null}
+    return { data: budget }
 }, schema.getActive)
 
 .get('/history', async({params: {pid, cid}, user}) => {
@@ -25,10 +25,10 @@ export const BudgetController = new Elysia({
 
 .post('/', async({params: {pid, cid}, user, body}) => {
     const budget = await budgetService.create(user, body, cid, pid);
-    return {data: await budgetService.summary(pid, cid, budget)}
+    return { data: budget }
 }, schema.create)
 
 .patch('/:bid', async({params: {pid, cid, bid}, user, body}) => {
     const budget = await budgetService.update(bid, user, body, cid, pid);
-    return {data: await budgetService.summary(pid, cid, budget)}
+    return { data: budget }
 }, schema.update)

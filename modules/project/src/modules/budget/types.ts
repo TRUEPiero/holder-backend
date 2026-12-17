@@ -54,8 +54,6 @@ type updateDataRepo = {
 const ResponseBudget = t.Object({
     title: t.String(),
     description: t.String(),
-    spent: t.Optional(t.String()),
-    remaining: t.Optional(t.String()),
     amount: t.Union([t.Number(), t.String()]),
     cashboxId: t.Number(),
     startDate: t.Date(),
@@ -63,12 +61,22 @@ const ResponseBudget = t.Object({
     isActive: t.Boolean()
 })
 
+const BudgetSummary = t.Object({
+    ...ResponseBudget.properties,
+    amount: t.String(),
+    spent: t.String(),
+    remaining: t.String(),
+    usedPercent: t.String(),
+    remainingDays: t.Integer({ minimum: 0 }),
+    dailyRecommendation: t.Nullable(t.String())
+})
+
 const ResponseObject = t.Object({
-    data: ResponseBudget
+    data: BudgetSummary
 })
 
 const ResponseActive = t.Object({
-    data: t.Nullable(ResponseBudget)
+    data: t.Nullable(BudgetSummary)
 })
 
 const ResponseObjects = t.Object({

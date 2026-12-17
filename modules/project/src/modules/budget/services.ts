@@ -1,3 +1,4 @@
+import { budgetInsights } from './insights'
 import { spending } from '../transaction/repositories/report'
 import type { BudgetEntity } from './entities/Budget'
 import db from '@common/prisma'
@@ -31,10 +32,11 @@ export class BudgetService {
         return budget;
     }
 
-    async summary(projectId: number, cashboxId: number, budget: BudgetEntity) {
+    private async summary(projectId: number, budget: BudgetEntity, now: Date) {
         const data = budget.response()
-        const totals = await spending(projectId, cashboxId, data.startDate, data.endDate, data.amount)
-        return { ...data, amount: data.amount.toFixed(), ...totals }
+        const spendingTotals = await spending(projectId, data.cashboxId, data.startDate, data.endDate, data.amount)
+        const totals = { amount: data.amount.toFixed(), ...spendingTotals }
+        return { ...data, ...totals, ...budgetInsights(data, totals, now) }
     }
 
     public async getActive(cashboxId: number, user: UserEntity, projectId: number) {
@@ -52,7 +54,8 @@ export class BudgetService {
             endDate: { gte: now }
         }
 
-        return await this.repo.findFirst(filter);
+        const budget = await this.repo.findFirst(filter)
+        return budget ? this.summary(projectId, budget, now) : null
     }
 
     public async getHistory(cashboxId: number, user: UserEntity, projectId: number) {
@@ -106,7 +109,7 @@ export class BudgetService {
         const budget = await this.repo.create(createData);
         if(!budget) throw new NotCreatedError("BUDGET");
 
-        return budget;
+        return this.summary(projectId, budget, new Date())
     }
 
     public async update(id: number, user: UserEntity, data: updateData, cashboxId: number, projectId: number) {
@@ -119,6 +122,6 @@ export class BudgetService {
         const updated = await this.repo.update(id, updateData);
         if(!updated) throw new NotUpdatedError("BUDGET");
 
-        return updated;
+        return this.summary(projectId, updated, new Date())
     }
 }

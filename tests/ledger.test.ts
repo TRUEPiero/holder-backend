@@ -241,3 +241,202 @@ test('T03/T26 Telegram internal expense credits destination exactly once', async
     expect(await balance()).toBe('8')
     expect(await balance(b)).toBe('2')
 })
+
+function budgetPeriod() {
+    const start = new Date()
+    start.setUTCHours(0, 0, 0, 0)
+    const end = new Date(start)
+    end.setUTCDate(end.getUTCDate() + 2)
+    end.setUTCHours(23, 59, 59, 999)
+    return { startDate: start.toISOString(), endDate: end.toISOString() }
+}
+
+test('B01/B11 budget write and read contracts, including empty and history', async () => {
+    const { id, a, b } = await fixture()
+    const path = '/project/' + id + '/cashbox/' + a.id + '/budget/'
+    const empty = await request(path)
+    expect(empty.status).toBe(200)
+    expect(await empty.json()).toEqual({ data: null })
+
+    const period = budgetPeriod()
+    const service = container.transferService
+    await service.transferWithExternal(id, a.id, { type: 'income', amount: 100 }, user)
+    await service.transferWithExternal(id, a.id, { type: 'expense', amount: 300 }, user)
+    await service.transferMoneyBetweenCashbox(id, a.id, { to: b.id, amount: 200 }, user)
+
+    const created = await request(path, { ...period, amount: '1200' })
+    expect(created.status).toBe(200)
+    const budget = await db.cashboxBudget.findFirstOrThrow({ where: { cashboxId: a.id } })
+    const current = await request(path)
+    const updated = await request(path + budget.id, { amount: '1200' }, undefined, 'PATCH')
+    const history = await request(path + 'history')
+    const base = { ...period, title: '', description: '', isActive: true, cashboxId: a.id, amount: '1200' }
+    expect(history.status).toBe(200)
+    expect(await history.json()).toEqual({ data: [base] })
+    const bodies = []
+    for (const response of [created, current, updated]) {
+        expect(response.status).toBe(200)
+        const body = await response.json()
+        expect(body).toMatchObject({ data: { ...base, spent: '300', remaining: '900' } })
+        bodies.push(body)
+    }
+    for (const body of bodies) {
+        expect(body).toMatchObject({ data: { usedPercent: '25', remainingDays: 3, dailyRecommendation: '300' } })
+    }
+    const report = await import('../modules/project/src/modules/transaction/repositories/report')
+    const { spyOn } = await import('bun:test')
+    const spending = spyOn(report, 'spending')
+    try {
+        const direct = await container.budgetService.getActive(a.id, user, id)
+        expect(spending).toHaveBeenCalledTimes(1)
+        expect(bodies[1]).toEqual({ data: JSON.parse(JSON.stringify(direct)) })
+    } finally {
+        spending.mockRestore()
+    }
+})
+
+test('B02–B05/B09/B10 budget responses reflect new amounts and cancellation dates', async () => {
+    const { id, a } = await fixture()
+    const path = '/project/' + id + '/cashbox/' + a.id + '/budget/'
+    const period = budgetPeriod()
+    for (const amount of ['0', '-1']) {
+        expect((await request(path, { ...period, amount })).status).toBe(422)
+    }
+    expect(await db.cashboxBudget.count({ where: { cashboxId: a.id } })).toBe(0)
+
+    const expense = await container.transferService.transferWithExternal(id, a.id, { type: 'expense', amount: 1200 }, user)
+    const created = await request(path, { ...period, amount: '1000' })
+    expect(await created.json()).toMatchObject({ data: {
+        usedPercent: '120', remaining: '-200', dailyRecommendation: '0'
+    } })
+    const budget = await db.cashboxBudget.findFirstOrThrow({ where: { cashboxId: a.id } })
+    const patch = (body: object) => request(path + budget.id, body, undefined, 'PATCH')
+    expect((await patch({ amount: '0' })).status).toBe(422)
+    expect(await (await request(path)).json()).toMatchObject({ data: { amount: '1000' } })
+    await container.transferService.cancelTransaction(expense.id, user, a.id, id)
+    expect(await (await request(path)).json()).toMatchObject({ data: { usedPercent: '0', remaining: '1000' } })
+    await db.transaction.update({ where: { id: expense.id }, data: { createdAt: new Date(0) } })
+    expect(await (await request(path)).json()).toMatchObject({ data: {
+        usedPercent: '-120', remaining: '2200', dailyRecommendation: '733.33'
+    } })
+    const disabled = await patch({ isActive: false })
+    expect(await disabled.json()).toMatchObject({ data: {
+        usedPercent: '-120', remainingDays: 0, dailyRecommendation: null
+    } })
+    expect(await (await request(path)).json()).toEqual({ data: null })
+    const tomorrow = new Date(Date.now() + 86_400_000)
+    const future = await request(path, { ...period, startDate: tomorrow.toISOString(), amount: '500' })
+    expect(await future.json()).toMatchObject({ data: {
+        usedPercent: '0', remainingDays: 0, dailyRecommendation: null
+    } })
+})
+
+test('Budget Swagger documents insights on active, create and update', async () => {
+    const { swaggerPlugin } = await import('../src/plugins/swagger')
+    const docs = new Elysia().use(swaggerPlugin).use(projects)
+    const response = await docs.handle(new Request('http://localhost/swagger/json'))
+    const doc = await response.json() as { paths: Record<string, Record<string, { responses: Record<string, unknown> }>> }
+    const root = '/project/{pid}/cashbox/{cid}/budget'
+    const budget = doc.paths[root] ?? doc.paths[root + '/']
+    for (const operation of [budget.get, budget.post, doc.paths[root + '/{bid}'].patch]) {
+        const success = JSON.stringify(operation.responses['200'])
+        for (const field of ['usedPercent', 'remainingDays', 'dailyRecommendation']) {
+            expect(success).toContain(field)
+        }
+    }
+})
+
+test('B10/B12/B13 budget access follows current membership and account scope', async () => {
+    const { id, a } = await fixture()
+    const other = await fixture()
+    const path = '/project/' + id + '/cashbox/' + a.id + '/budget/'
+    const body = { ...budgetPeriod(), amount: '1000' }
+    await container.transferService.transferWithExternal(id, a.id, { type: 'expense', amount: 500 }, user)
+
+    async function member(name: 'viewer' | 'editor') {
+        const email = crypto.randomUUID() + '@example.test'
+        const row = await db.user.create({ data: { email, password: owner.password, name } })
+        const role = await db.memberRole.upsert({ where: { name }, create: { name }, update: {} })
+        const read = { entity: 'cashbox', setting: 'read' } as const
+        const write = [{ entity: 'budget', setting: 'create' }, { entity: 'budget', setting: 'update' }] as const
+        for (const right of name === 'viewer' ? [read] : [read, ...write]) {
+            const permission = await db.permission.upsert({
+                where: { entity_setting: right }, create: right, update: {}
+            })
+            await db.rolePermissions.createMany({
+                data: [{ roleId: role.id, permissionId: permission.id }], skipDuplicates: true
+            })
+        }
+        const membership = await db.projectMember.create({ data: { projectId: id, userId: row.id, roleId: role.id } })
+        const login = await request('/auth/login', { email, password })
+        const session = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
+        return { membership, actor: await container.userService.getById(row.id), session }
+    }
+
+    function send(session: string, method: string, data?: object, bid?: number) {
+        return api.handle(new Request('http://localhost' + path + (bid ?? ''), {
+            method, headers: { cookie: session, 'content-type': 'application/json' },
+            body: JSON.stringify(data)
+        }))
+    }
+
+    const viewer = await member('viewer')
+    const editor = await member('editor')
+    expect((await send('', 'GET')).status).toBe(401)
+    expect((await send(viewer.session, 'POST', body)).status).toBe(403)
+    expect((await send(editor.session, 'POST', body)).status).toBe(200)
+    const budget = await db.cashboxBudget.findFirstOrThrow({ where: { cashboxId: a.id } })
+    const update = { amount: '2000' }
+    expect((await send(viewer.session, 'PATCH', update, budget.id)).status).toBe(403)
+    expect(await db.cashboxBudget.findUnique({ where: { id: budget.id } })).toEqual(budget)
+    const changed = await send(editor.session, 'PATCH', update, budget.id)
+    const expected = { data: { usedPercent: '25', remaining: '1500', dailyRecommendation: '500' } }
+    expect(await changed.json()).toMatchObject(expected)
+    expect(await (await send(viewer.session, 'GET')).json()).toMatchObject(expected)
+
+    await db.projectMember.update({ where: { id: viewer.membership.id }, data: { isDeleted: true } })
+    expect((await send(viewer.session, 'GET')).status).toBe(403)
+    await expect(container.budgetService.getActive(a.id, viewer.actor, id)).rejects.toThrow('ACCESS_DENIED')
+
+    const foreign = await db.cashboxBudget.create({ data: { ...body, cashboxId: other.a.id } })
+    const mixed = await request('/project/' + id + '/cashbox/' + other.a.id + '/budget/')
+    expect(mixed.status).toBe(200)
+    expect(await mixed.json()).toEqual({ data: null })
+    expect((await send(editor.session, 'PATCH', update, foreign.id)).status).toBe(404)
+    expect(await db.cashboxBudget.findUnique({ where: { id: foreign.id } })).toEqual(foreign)
+})
+
+test('B14 concurrent expense, repeated reads and failed aggregation', async () => {
+    const { id, a } = await fixture()
+    const path = '/project/' + id + '/cashbox/' + a.id + '/budget/'
+    const created = await request(path, { ...budgetPeriod(), amount: '1200' })
+    const before = await created.json()
+    const [response] = await Promise.all([
+        request(path),
+        container.transferService.transferWithExternal(id, a.id, { type: 'expense', amount: 300 }, user)
+    ])
+    const after = await (await request(path)).json()
+    expect(after).toMatchObject({ data: {
+        spent: '300', remaining: '900', usedPercent: '25', dailyRecommendation: '300'
+    } })
+    expect([before, after]).toContainEqual(await response.json())
+    const counts = () => Promise.all([
+        db.cashboxBudget.count(), db.transaction.count(), db.jobRun.count(), db.balanceEvent.count()
+    ])
+    const baseline = await counts()
+    const report = await import('../modules/project/src/modules/transaction/repositories/report')
+    const { spyOn } = await import('bun:test')
+    const spy = spyOn(report, 'spending').mockRejectedValueOnce(new Error('private database details'))
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+        const failed = await request(path)
+        expect(failed.status).toBe(500)
+        expect(await failed.json()).toEqual({ code: 'INTERNAL_ERROR', description: 'Unexpected error' })
+        expect(spy).toHaveBeenCalledTimes(1)
+    } finally {
+        spy.mockRestore()
+        log.mockRestore()
+    }
+    expect(await (await request(path)).json()).toEqual(after)
+    expect(await counts()).toEqual(baseline)
+})
