@@ -79,7 +79,8 @@ export class BudgetNotificationRepository {
     subscribers(tx: Tx, target: Target) {
         return tx.budgetSubscription.findMany({
             where: { ...ids(target), enabled: true },
-            select: { id: true, version: true, thresholds: true, reached: { select: { threshold: true } } }
+            select: { id: true, userId: true, recipient: true, version: true, thresholds: true,
+                reached: { select: { threshold: true } } }
         })
     }
 
@@ -91,7 +92,10 @@ export class BudgetNotificationRepository {
         })
     }
 
-    stop(tx: Tx, userId: number) {
+    async stop(tx: Tx, userId: number) {
+        await tx.budgetConsent.updateMany({
+            where: { userId, enabled: true }, data: { enabled: false, version: { increment: 1 } }
+        })
         return tx.budgetSubscription.updateMany({
             where: { userId, enabled: true }, data: { enabled: false, version: { increment: 1 } }
         })

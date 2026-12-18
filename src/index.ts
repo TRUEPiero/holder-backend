@@ -24,6 +24,10 @@ await initRedis();
 await initCron();
 await BotController.start();
 startBalanceWorker()
+if (process.env.RECURRING_BUDGETS_WORKER !== 'false') {
+    container.recurringRunner.start()
+    if (process.env.BOT_TOKEN) container.conflictNotices.start((recipient, text) => telegram().sendDaily(recipient, text))
+}
 if (process.env.BOT_TOKEN) container.budgetDelivery.start((recipient, text) => telegram().sendDaily(recipient, text))
 if (process.env.BOT_TOKEN && process.env.DAILY_SUMMARY_WORKER !== 'false') startDailyWorker()
 

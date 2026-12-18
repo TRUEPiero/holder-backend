@@ -15,6 +15,9 @@ export class HistoryService {
     }
 
     public add(step: Step) {
+        const last = this.getFull().at(-1)
+        if (step.entity === 'project' && step.type === 'item' && last?.entity === 'project' &&
+            last.type === 'item' && last.id === step.id) return
         const isPaginationStep = this.checkIsPagination(step);
         if(isPaginationStep) return;
 

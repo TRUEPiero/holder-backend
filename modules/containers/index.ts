@@ -1,3 +1,10 @@
+import { ConflictRepository } from '../project/src/modules/recurring-budgets/repositories/conflict'
+import { ConflictNotices } from '../project/src/modules/recurring-budgets/notices'
+import { RecurringRepository } from '../project/src/modules/recurring-budgets/repository'
+import { RecurringBudgetService } from '../project/src/modules/recurring-budgets/service'
+import { RecurringRunner } from '../project/src/modules/recurring-budgets/runner'
+import { BudgetPeriods } from '../project/src/modules/recurring-budgets/periods'
+import { jobService } from './jobs'
 import { BudgetDeliveryRepository } from '../project/src/modules/budget-notifications/repositories/delivery'
 import { BudgetDeliveryService } from '../project/src/modules/budget-notifications/delivery-service'
 import { BudgetNotificationRepository } from '../project/src/modules/budget-notifications/repository'
@@ -147,6 +154,8 @@ const memberRoleRepo = new MemberRoleRepository(memberRoleBase)
 const memberRepo = new MembershipRepository(memberBase);
 const cashboxRepo = new CashboxRepository(cashboxBase);
 const budgetRepo = new BudgetRepository(budgetBase);
+const recurringRepo = new RecurringRepository()
+const periods = new BudgetPeriods(budgetRepo, categoryBudgets, reportRepository)
 const projectSettingRepo = new ProjectSettingRepository(projectSettingBase);
 const cashboxSettingRepo = new CashboxSettingRepository(cashboxSettingBase);
 const userSettingRepo = new UserSettingRepository(userSettingBase);
@@ -202,6 +211,9 @@ const snapshotService = new SnapshotService(transactions, snapshotRepository, su
 
 export const container = {
     budgetNotifications,
+    conflictNotices: new ConflictNotices(new ConflictRepository(db), transactions, i18n),
+    recurring: new RecurringBudgetService(recurringRepo, transactions, projectService, summaryAccess, alertRepository, periods),
+    recurringRunner: new RecurringRunner(recurringRepo, transactions, summaryAccess, alertRepository, periods, jobService),
     budgetDelivery: new BudgetDeliveryService(new BudgetDeliveryRepository(db), alertRepository, transactions, summaryAccess, userService, i18n),
     categoryBudgets: new CategoryBudgetService(projectService, summaryAccess, transactions, categoryBudgets, budgetNotifications),
     session: (jwt: ConstructorParameters<typeof AuthTokenService>[0]) =>

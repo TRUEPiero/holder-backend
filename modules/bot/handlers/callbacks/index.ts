@@ -1,3 +1,5 @@
+import { MenuKeyboard } from '../../keyboards/menu'
+import { projectServiceTg } from '../../entities/project/service'
 import { Composer } from "grammy";
 import { BotContext } from "../../core/context";
 import { historyFor } from '../../../containers/telegram'
@@ -5,6 +7,18 @@ import { render } from "../../lib/render";
 import { EntityType, Step } from "../../types";
 
 const composer = new Composer<BotContext>();
+
+composer.callbackQuery(/^budgets:(\d+)$/, async ctx => {
+    try {
+        if (ctx.chat?.type !== 'private' || ctx.session.project_id !== Number(ctx.match[1]))
+            return ctx.answerCallbackQuery(ctx.t('cb-error'))
+        await projectServiceTg.getItem(ctx)
+        await ctx.editMessageText(ctx.t('pm-budgets'), { reply_markup: MenuKeyboard.budgets(ctx) })
+        await ctx.answerCallbackQuery()
+    } catch {
+        await ctx.answerCallbackQuery(ctx.t('cb-error')).catch(() => console.warn('[budgets] callback failed'))
+    }
+})
 
 
 composer.callbackQuery(/^(project|cashbox|transaction|member)_(\d+)$/, async(ctx) => {

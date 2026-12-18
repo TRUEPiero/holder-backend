@@ -8,9 +8,20 @@ SELECT id, "expenseId", "incomeId" FROM transfer ORDER BY id;
 SQL
 }
 
+schedule_snapshot() {
+    psql -XAt -v ON_ERROR_STOP=1 -d "$1" <<'SQL'
+SELECT * FROM budget_schedule ORDER BY id;
+SELECT * FROM budget_run ORDER BY id;
+SELECT * FROM budget_conflict ORDER BY "runId";
+SELECT * FROM budget_consent ORDER BY "scheduleId", "userId";
+SQL
+}
+
 case "$1" in
 restore)
     snapshot holder_test > /tmp/before
+    schedule_snapshot holder_test > /tmp/schedules-before
+    test -s /tmp/schedules-before
     psql -XAt -v ON_ERROR_STOP=1 -d holder_test -c 'SELECT * FROM category_budget ORDER BY id' > /tmp/budgets-before
     test -s /tmp/budgets-before
     test "$(wc -l < /tmp/before)" -ge 5
@@ -28,6 +39,8 @@ restore)
     ;;
 compare)
     snapshot restored > /tmp/after
+    schedule_snapshot restored > /tmp/schedules-after
+    diff /tmp/schedules-before /tmp/schedules-after
     psql -XAt -v ON_ERROR_STOP=1 -d restored -c 'SELECT * FROM category_budget ORDER BY id' > /tmp/budgets-after
     diff /tmp/budgets-before /tmp/budgets-after
     diff /tmp/before /tmp/after

@@ -36,6 +36,7 @@ export function createBot(token: string, client?: ApiClientOptions) {
         if (ctx.chat?.type !== 'private' || !ctx.from) return
         if (ctx.hasCommand('start') || ctx.hasCommand('budget_alerts_off')) {
             delete ctx.session.alerts
+            delete ctx.session.recurring
             // A waiting scene consumes even commands that it does not handle.
             delete ctx.session.scenes
             delete ctx.session.daily
@@ -52,13 +53,14 @@ export function createBot(token: string, client?: ApiClientOptions) {
     // A previous preview must not advance a different scene's callback step.
     bot.use(async (ctx, next) => {
         const button = ctx.callbackQuery?.data
-        if (ctx.session.scenes?.stack.length && /^(qe|daily|fav|cb|ba):/.test(button ?? '')) {
+        if (ctx.session.scenes?.stack.length && /^(qe|daily|fav|cb|ba|rb|budgets):/.test(button ?? '')) {
             await ctx.answerCallbackQuery({ text: ctx.t('quick-busy') })
             return
         }
         if (button && !button.startsWith('fav:')) delete ctx.session.favorites
         if (button && !button.startsWith('ba:')) delete ctx.session.alerts
-        if (button === 'fav:open' || button?.startsWith('cb:') || button?.startsWith('ba:')) delete ctx.session.daily
+        if (button && !button.startsWith('rb:')) delete ctx.session.recurring
+        if (/^(fav:open|cb:|ba:|rb:|budgets:)/.test(button ?? '')) delete ctx.session.daily
         return next()
     })
     bot.use(scenes);

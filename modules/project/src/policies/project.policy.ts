@@ -37,7 +37,7 @@ type authorizeMode = 'all' | 'any'
 export class ProjectPolicy {
   static getMemberRole(
     project: ProjectAccess,
-    user: UserEntity
+    user: Pick<UserEntity, 'getId'>
   ): ProjectActorRole | null {
     if (project.getOwner() === user.getId()) {
       return {
@@ -57,7 +57,7 @@ export class ProjectPolicy {
 
   static can(
     project: ProjectAccess,
-    user: UserEntity, 
+    user: Pick<UserEntity, 'getId'>,
     permission: ProjectPermission | ProjectPermission[],
     mode: authorizeMode
   ): boolean {
@@ -74,7 +74,7 @@ export class ProjectPolicy {
 
   static authorize(
     project: ProjectAccess,
-    user: UserEntity, 
+    user: Pick<UserEntity, 'getId'>,
     permission: ProjectPermission | ProjectPermission[],
     mode: authorizeMode = 'all'
   ): void {

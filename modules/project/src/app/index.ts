@@ -1,3 +1,4 @@
+import { RecurringController } from '../modules/recurring-budgets/routes'
 import {Elysia} from 'elysia';
 import { ProjectController } from '../modules/project/routes';
 import { CashboxController } from '../modules/cashbox/routes';
@@ -12,6 +13,7 @@ import { BudgetController } from '../modules/budget/routes';
 
 export const app = new Elysia()
 .use(ProjectController)
+.use(RecurringController)
 .use(CashboxController)
 .use(TransactionController)
 .use(CatalogController)

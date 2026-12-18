@@ -2,13 +2,13 @@ import type { Transactions } from '../../../../../src/repositories/transactions'
 import type { BudgetNotificationService } from '../budget-notifications/service'
 import { budgetInsights } from './insights'
 import type { ReportRepository } from '../transaction/repositories/report'
-import type { BudgetEntity } from './entities/Budget'
+import { BudgetEntity } from './entities/Budget'
 import type { BudgetAccountRepository } from './repositories/accounts'
-import { AlreadyExistError, InvalidFieldError, NotCreatedError, NotFoundError } from "@common/errors";
+import { AlreadyExistError, InvalidFieldError, NotFoundError } from "@common/errors";
 import { UserEntity } from "../../../../user/src/modules/user/entities/User";
 import { BudgetRepository } from "./repository";
 import { ProjectService } from "../project/services";
-import { createBody, createData, updateData } from "./types";
+import type { createBody, updateData } from "./types";
 import { Money } from '../cashbox/entities/Money'
 
 export class BudgetService {
@@ -85,50 +85,44 @@ export class BudgetService {
     public async create(user: UserEntity, data: createBody, cashboxId: number, projectId: number) {
         await this.projectService.authorize(projectId, user, ["cashbox:read", 'budget:create'], "all");
         
-        if (!await this.accounts.active(projectId, cashboxId))
-            throw new NotFoundError('CASHBOX')
-        const { title, description, amount, startDate, endDate } = data;
-
-        if(startDate.getTime() >= endDate.getTime() ) throw new InvalidFieldError("DATE");
-
-        const filter = {
-            cashboxId,
-            cashbox: { projectId },
-            isActive: true,
-            startDate: { lte: endDate },
-            endDate: { gte: startDate }
-        }
-
-        const exist = await this.repo.findFirst(filter);
-        if(exist) throw new AlreadyExistError("BUDGET");
-
-        const createData: createData = {
-            title: title || "",
-            description: description || "",
-            cashboxId,
-            amount: new Money(amount).get(),
-            startDate: new Date(startDate),
-            endDate: new Date(endDate),
-            isActive: true
-        }
-        
-        const budget = await this.repo.create(createData);
-        if(!budget) throw new NotCreatedError("BUDGET");
-
+        const { title, description, amount, startDate, endDate } = data
+        if (startDate >= endDate) throw new InvalidFieldError('DATE')
+        const conflict = () => new AlreadyExistError('BUDGET')
+        const row = await this.transactions.serializable(conflict, async tx => {
+            if (!await this.accounts.active(projectId, cashboxId, tx)) throw new NotFoundError('CASHBOX')
+            if (await this.repo.overlap(tx, cashboxId, startDate, endDate)) throw conflict()
+            return this.repo.create(tx, {
+                title: title ?? '', description: description ?? '', cashboxId,
+                amount: new Money(amount).get(), startDate, endDate
+            })
+        })
+        const budget = new BudgetEntity({ ...row, title: row.title ?? '', description: row.description ?? '' })
         return this.summary(projectId, budget, new Date())
     }
 
     public async update(id: number, user: UserEntity, data: updateData, cashboxId: number, projectId: number) {
         await this.projectService.authorize(projectId, user, ['cashbox:read', 'budget:update'], 'all')
 
-        await this.accounts.requireActive(projectId, cashboxId)
-        await this.getById(id, user, cashboxId, projectId)
-        const { title, description, startDate, endDate, isActive, amount } = data
-        const updateData = { title, description, startDate, endDate, isActive,
-            amount: amount === undefined ? undefined : new Money(String(amount)).get() }
-
-        const updated = await this.transactions.run(async tx => {
-            const row = await this.repo.update(tx, projectId, cashboxId, id, updateData)
+        const conflict = () => new AlreadyExistError('BUDGET')
+        const updated = await this.transactions.serializable(conflict, async tx => {
+            const current = await this.repo.current(tx, projectId, cashboxId, id)
+            if (!current) throw new NotFoundError('BUDGET')
+            const start = data.startDate ?? current.startDate
+            const end = data.endDate ?? current.endDate
+            if (start >= end) throw new InvalidFieldError('DATE')
+            if (data.startDate || data.endDate || data.isActive === true) {
+                if (current.run && (start < current.run.periodStart || end > current.run.periodEnd)) throw conflict()
+                if (current.schedules.some(s => start < s.anchor || end >= s.firstStart)) throw conflict()
+                if (await this.repo.overlap(tx, cashboxId, start, end, id)) throw conflict()
+            }
+            const now = new Date()
+            const finishedAt = data.isActive === false && current.isActive && now < end ? now :
+                data.isActive === true ? null : undefined
+            const { title, description, startDate, endDate, isActive, amount } = data
+            const row = await this.repo.update(tx, projectId, cashboxId, id, {
+                title, description, startDate, endDate, isActive, finishedAt,
+                amount: amount === undefined ? undefined : new Money(String(amount)).get()
+            })
             await this.alerts.check(tx, { projectId, kind: 'cashbox', budgetId: id })
             return row
         })

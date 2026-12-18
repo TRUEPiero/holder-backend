@@ -7,8 +7,7 @@ import { EntitySettingKeyboard } from "../../interfaces/owner-settings";
 
 const projectKeyboard: EntityKeyboard & EntitySettingKeyboard = {
     item(ctx) {
-        return MenuKeyboard.projectMenu(ctx.session.project_id, ctx.t('daily-title'), ctx.t('fav-title'),
-            ctx.t('cb-title'), ctx.t('ba-title'));
+        return MenuKeyboard.projectMenu(ctx)
     },
     async list(data) { 
         const flags: EntityListFlags = {
@@ -17,8 +16,8 @@ const projectKeyboard: EntityKeyboard & EntitySettingKeyboard = {
 
         return ItemsKeyboard.entityList("project", data, flags);
     },
-    async settings(data) {       
-        return await SettingKeyboard.projectSettings(data);
+    async settings(_data, ctx) {
+        return SettingKeyboard.projectSettings(ctx)
     },
 }
 

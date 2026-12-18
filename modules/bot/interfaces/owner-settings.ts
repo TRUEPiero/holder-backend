@@ -14,7 +14,7 @@ interface EntitySettingsOwner<K extends keyof ServiceMap> extends BaseService<K>
 }
 
 interface EntitySettingKeyboard {
-    settings(data: any): Promise<InlineKeyboard>
+    settings(data: SettingEntity[], ctx: BotContext): Promise<InlineKeyboard>
 }
 
 export {

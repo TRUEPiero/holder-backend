@@ -50,7 +50,7 @@ categoryBudgets.callbackQuery(/^cb:(\d+):(\d+)(?::(\d+))?$/, async ctx => {
             if (page.nextAfterId) keyboard.text(ctx.t('cb-next'), prefix + page.nextAfterId)
             keyboard.row()
         }
-        keyboard.text(ctx.t('cb-project'), 'project_' + projectId)
+        keyboard.text(ctx.t('pm-to-budgets'), 'budgets:' + projectId)
         await ctx.editMessageText(lines.join('\n'), { reply_markup: keyboard })
         await ctx.answerCallbackQuery()
     } catch (error) {

@@ -30,13 +30,33 @@ export class BudgetRepository {
         return data.map(i => new BudgetEntity(i));
     }
 
-    public async create(data: createData): Promise<BudgetEntity | null> {
-        const created = await this.base.createItem(data);
-        if (!created) return null;
-        return new BudgetEntity(created);
+    create(tx: Prisma.TransactionClient, data: createData) {
+        return tx.cashboxBudget.create({ data })
     }
 
-    async update(tx: Prisma.TransactionClient, projectId: number, cashboxId: number, id: number, data: updateDataRepo) {
+    overlap(tx: Prisma.TransactionClient, cashboxId: number, startDate: Date, endDate: Date, excludeId?: number) {
+        return tx.cashboxBudget.findFirst({
+            where: {
+                cashboxId, id: excludeId ? { not: excludeId } : undefined,
+                startDate: { lte: endDate }, endDate: { gte: startDate },
+                OR: [{ isActive: true }, { finishedAt: { gte: startDate } },
+                    { finishedAt: null, endDate: { lt: new Date() } }]
+            }, select: { id: true }
+        })
+    }
+
+    current(tx: Prisma.TransactionClient, projectId: number, cashboxId: number, id: number) {
+        return tx.cashboxBudget.findFirst({
+            where: { id, cashboxId, cashbox: { projectId, archivedAt: null } },
+            include: {
+                run: { select: { periodStart: true, periodEnd: true } },
+                schedules: { select: { anchor: true, firstStart: true } }
+            }
+        })
+    }
+
+    async update(tx: Prisma.TransactionClient, projectId: number, cashboxId: number, id: number,
+        data: updateDataRepo & { finishedAt?: Date | null }) {
         const row = await tx.cashboxBudget.update({
             where: { id, cashboxId, cashbox: { projectId, archivedAt: null } }, data
         })

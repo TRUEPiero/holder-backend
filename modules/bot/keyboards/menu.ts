@@ -1,3 +1,4 @@
+import type { BotContext } from '../core/context'
 import { InlineKeyboard } from "grammy";
 import { CommonKeyboard } from "./common";
 
@@ -8,17 +9,23 @@ export class MenuKeyboard {
 
     }
 
-    static projectMenu(projectId: number, dailyTitle: string, favoritesTitle: string, budgetsTitle: string, alertsTitle: string) {
+    static projectMenu(ctx: BotContext) {
         return new InlineKeyboard()
-            .text(favoritesTitle, 'fav:open').row()
-            .text(budgetsTitle, 'cb:' + projectId + ':0').row()
-            .text(alertsTitle, 'ba:open:' + projectId).row()
-            .text(dailyTitle, 'daily:' + projectId).row()
-            .text('Список счетов', 'cashbox_page_1')
-            .text('Настройки', `project_settings`)
-            .row()
-            .text('Удалить', `project_delete`)
-            .append(CommonKeyboard.back())
+            .text(ctx.t('pm-accounts'), 'cashbox_page_1')
+            .text(ctx.t('pm-budgets'), 'budgets:' + ctx.session.project_id).row()
+            .text(ctx.t('fav-title'), 'fav:open')
+            .text(ctx.t('pm-summary'), 'daily:' + ctx.session.project_id).row()
+            .text(ctx.t('pm-back'), 'back')
+            .text(ctx.t('pm-settings'), 'project_settings')
+    }
+
+    static budgets(ctx: BotContext) {
+        const id = ctx.session.project_id
+        return new InlineKeyboard()
+            .text(ctx.t('cb-title'), 'cb:' + id + ':0').row()
+            .text(ctx.t('ba-title'), 'ba:open:' + id).row()
+            .text(ctx.t('rb-title'), 'rb:open:' + id).row()
+            .text(ctx.t('ba-back'), 'project_' + id)
     }
 
     static cashboxMenu() {

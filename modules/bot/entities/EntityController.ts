@@ -105,7 +105,7 @@ class EntityController {
 
         const method = replyOrEdit(ctx, isCommand);
         await method(text, {
-            reply_markup: await this.keyboard.settings(settings),
+            reply_markup: await this.keyboard.settings(settings, ctx),
         });
     }
 }

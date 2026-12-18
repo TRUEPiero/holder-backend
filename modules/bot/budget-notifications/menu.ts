@@ -49,7 +49,7 @@ async function list(ctx: BotContext, menu: AlertMenu, kind: Kind, afterId: numbe
             }
             if (afterId) keyboard.text(ctx.t('ba-list'), key + 'first')
             if (page.nextAfterId) keyboard.text(ctx.t('ba-next'), key + 'next')
-            keyboard.row().text(ctx.t('ba-back'), 'project_' + projectId)
+            keyboard.row().text(ctx.t('pm-back'), 'ba:open:' + projectId)
             return ctx.t(page.data.length ? 'ba-' + kind : 'ba-empty')
         })
 }
@@ -78,7 +78,7 @@ async function handle(ctx: BotContext, nonce: string, action: string) {
         return screen(ctx, { projectId, nonce, messageId, afterId: 0 }, (keyboard, key) => {
             keyboard.text(ctx.t('ba-cashbox'), key + 'cashbox').row()
                 .text(ctx.t('ba-category'), key + 'category').row()
-                .text(ctx.t('ba-back'), 'project_' + projectId)
+                .text(ctx.t('pm-to-budgets'), 'budgets:' + projectId)
             return ctx.t('ba-title')
         })
     }

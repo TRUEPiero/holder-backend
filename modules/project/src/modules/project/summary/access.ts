@@ -8,8 +8,9 @@ import type { SummaryFilter } from './contract'
 export class SummaryAccess {
     constructor(private readonly repo: SummaryAccessRepository) {}
 
-    async authorize(tx: Prisma.TransactionClient, actor: UserEntity,
-        filter: SummaryFilter | { projectId: number, cashboxIds?: never }, write?: 'budget:create' | 'budget:update') {
+    async authorize(tx: Prisma.TransactionClient, actor: Pick<UserEntity, 'getId'>,
+        filter: SummaryFilter | { projectId: number, cashboxIds?: never },
+        write?: 'budget:create' | 'budget:update' | ('budget:create' | 'budget:update')[]) {
         const { projectId, cashboxIds } = filter
         const project = await this.repo.project(tx, projectId, actor.getId())
         if (!project) throw new NotFoundError('PROJECT')

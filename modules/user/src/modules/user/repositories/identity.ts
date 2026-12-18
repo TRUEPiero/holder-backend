@@ -15,6 +15,10 @@ export class IdentityRepository {
     }
 
     async disablePreviousRecipient(tx: Tx, id: number, telegramId: string) {
+        await tx.budgetConsent.updateMany({
+            where: { userId: id, recipient: { not: telegramId }, enabled: true },
+            data: { enabled: false, version: { increment: 1 } }
+        })
         await tx.budgetSubscription.updateMany({
             where: { userId: id, recipient: { not: telegramId }, enabled: true },
             data: { enabled: false, version: { increment: 1 } }
@@ -33,6 +37,9 @@ export class IdentityRepository {
     }
 
     async disableSubscriptions(tx: Tx, email: string) {
+        await tx.budgetConsent.updateMany({
+            where: { user: { email }, enabled: true }, data: { enabled: false, version: { increment: 1 } }
+        })
         await tx.budgetSubscription.updateMany({
             where: { user: { email }, enabled: true },
             data: { enabled: false, version: { increment: 1 } }
