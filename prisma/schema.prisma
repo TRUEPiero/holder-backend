@@ -50,6 +50,8 @@ enum PermissionSetting {
 }
 
 model User {
+  createdCategoryBudgets CategoryBudget[] @relation("BudgetCreator")
+  updatedCategoryBudgets CategoryBudget[] @relation("BudgetEditor")
   favorites FavoriteTransaction[]
   dailySubscriptions DailySubscription[]
   sessionVersion Int @default(0)
@@ -475,7 +477,30 @@ model JobRun {
   @@map("job_run")
 }
 
+model CategoryBudget {
+  id Int @id @default(autoincrement())
+  projectId Int
+  categoryId Int
+  category Category @relation(fields: [projectId, categoryId], references: [projectId, id], onDelete: Restrict)
+  amount Decimal @db.Decimal(65,30)
+  startDate DateTime
+  endDate DateTime
+  finishedAt DateTime?
+  version Int @default(1)
+  createdById Int
+  updatedById Int
+  creator User @relation("BudgetCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  editor User @relation("BudgetEditor", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([projectId, id])
+  @@index([projectId, categoryId, startDate])
+  @@map("category_budget")
+}
+
 model Category {
+  budgets CategoryBudget[]
   favorites FavoriteTransaction[]
   id Int @id @default(autoincrement())
   projectId Int

@@ -35,6 +35,23 @@ quick-done = Transaction recorded.
 quick-cancelled = Entry cancelled.
 
 daily-stop-help = To disable, send /daily_off followed by the project ID.
+cb-title = Category budgets
+cb-error = Cannot open this budget. Return to the project and try again.
+cb-planned = Planned
+cb-active = Active
+cb-finished = Finished
+cb-limit = Limit
+cb-spent = Spent
+cb-left = Remaining
+cb-days = Days left
+cb-daily = Per day
+cb-history = Totals use current transaction categories. Parent budgets include subcategories.
+cb-empty = This project has no category budgets yet.
+cb-list = Back to list
+cb-project = Back to project
+cb-first = First page
+cb-next = Next
+
 daily-title = Daily summary
 daily-confirm = Confirm subscription
 daily-edit = Edit time and zone

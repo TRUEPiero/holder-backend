@@ -51,12 +51,12 @@ export function createBot(token: string, client?: ApiClientOptions) {
     // A previous preview must not advance a different scene's callback step.
     bot.use(async (ctx, next) => {
         const button = ctx.callbackQuery?.data
-        if (ctx.session.scenes?.stack.length && /^(qe|daily|fav):/.test(button ?? '')) {
+        if (ctx.session.scenes?.stack.length && /^(qe|daily|fav|cb):/.test(button ?? '')) {
             await ctx.answerCallbackQuery({ text: ctx.t('quick-busy') })
             return
         }
         if (button && !button.startsWith('fav:')) delete ctx.session.favorites
-        if (button === 'fav:open') delete ctx.session.daily
+        if (button === 'fav:open' || button?.startsWith('cb:')) delete ctx.session.daily
         return next()
     })
     bot.use(scenes);

@@ -1,3 +1,5 @@
+import { CategoryBudgetRepository } from '../project/src/modules/category-budgets/repository'
+import { CategoryBudgetService } from '../project/src/modules/category-budgets/service'
 import { telegram } from './telegram'
 import { i18n } from '../bot/core/i18n'
 import { getRedis } from '@common/redis'
@@ -192,6 +194,7 @@ const eventService = new EventService(eventRepository);
 const snapshotService = new SnapshotService(transactions, snapshotRepository, summaryAccess, summaryQueries, userService)
 
 export const container = {
+    categoryBudgets: new CategoryBudgetService(projectService, summaryAccess, transactions, new CategoryBudgetRepository()),
     session: (jwt: ConstructorParameters<typeof AuthTokenService>[0]) =>
         new SessionService(cacheService, new AuthTokenService(jwt)),
     cookies: (cookie: ConstructorParameters<typeof AuthCookieService>[0]) => new AuthCookieService(cookie),

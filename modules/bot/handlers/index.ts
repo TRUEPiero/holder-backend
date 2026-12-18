@@ -5,12 +5,14 @@ import commands from './commands'
 import { quickEntry } from '../quick-entry/handler'
 import { favoriteMenu } from '../favorites/handler'
 import { daily } from '../daily/menu'
+import { categoryBudgets } from '../category-budgets/menu'
 
 
 export function setupHandlers(bot: Bot<BotContext>) {
     bot.use(callbacks);
     bot.use(commands);
     bot.use(daily)
+    bot.use(categoryBudgets)
     bot.use(favoriteMenu)
     bot.use(quickEntry)
 }

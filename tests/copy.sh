@@ -11,6 +11,8 @@ SQL
 case "$1" in
 restore)
     snapshot holder_test > /tmp/before
+    psql -XAt -v ON_ERROR_STOP=1 -d holder_test -c 'SELECT * FROM category_budget ORDER BY id' > /tmp/budgets-before
+    test -s /tmp/budgets-before
     test "$(wc -l < /tmp/before)" -ge 5
     test "$(psql -XAt -d holder_test -c 'SELECT count(*) FROM transfer WHERE "expenseId" IS NOT NULL AND "incomeId" IS NOT NULL')" -ge 1
     # Restore a complete current database and separately exercise adoption of legacy DDL.
@@ -25,6 +27,8 @@ restore)
     ;;
 compare)
     snapshot restored > /tmp/after
+    psql -XAt -v ON_ERROR_STOP=1 -d restored -c 'SELECT * FROM category_budget ORDER BY id' > /tmp/budgets-after
+    diff /tmp/budgets-before /tmp/budgets-after
     diff /tmp/before /tmp/after
     cat /tmp/after
     echo "T01.1 restored ledger matches"
