@@ -89,7 +89,20 @@ test('frontend API contracts are published in Swagger', async () => {
     expect(field(paths, '/user/telegram')).toHaveProperty('delete')
     expect(field(paths, '/user/telegram')).toHaveProperty('get')
     expect(field(paths, '/project/{pid}/membership/roles')).toHaveProperty('get')
-    expect(JSON.stringify(paths)).toContain('cancellationStatus')
+    function successSchema(path: string, method = 'get') {
+        const operation = field(field(paths, path), method)
+        const response = field(field(operation, 'responses'), '200')
+        return JSON.stringify(field(field(response, 'content'), 'application/json'))
+    }
+
+    const history = successSchema('/project/{pid}/cashbox/{cid}/transaction/')
+    for (const key of ['createdAt', 'cancellationStatus', 'originalId', 'compensationId']) {
+        expect(history).toContain(JSON.stringify(key))
+    }
+    expect(successSchema('/project/{pid}/summary')).toContain('"expensesByCategory"')
+    expect(successSchema('/project/{pid}/membership/roles')).toContain('"isDefault"')
+    expect(successSchema('/user/telegram')).toContain('"botUsername"')
+    expect(successSchema('/user/telegram', 'delete')).toContain('"linked"')
 })
 function request(path: string, body?: object, cookie = '', method = body ? 'POST' : 'GET') {
     return api.handle(new Request('http://localhost' + path, {

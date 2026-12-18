@@ -98,6 +98,7 @@ $openspec-propose
 |---|---|---|
 | BF02 | GET `/project/:pid/cashbox/:cid/transaction/` | В каждой строке есть `createdAt` в UTC, в том числе с пагинацией. |
 | BF05 | Тот же GET | `cancellationStatus` принимает `active`, `cancelled` или `compensation`. У отменённой строки есть `compensationId`, у компенсации — `originalId`. Остальные ссылки равны `null`. При переводе обе ссылки остаются в пределах своего счёта. |
+| BF06 | GET `/project/:pid/summary?start=2026-11-01T00:00:00Z&end=2026-11-30T23:59:59.999Z&includeClassification=true` | `expensesByCategory` содержит `categoryId`, `parentId` и строку `amount`. При `categoryId: null` расход без категории. Без флага разбивка отсутствует. |
 | BF09 | GET `/project/:pid/membership/roles` | `data` содержит список `{id, name, isDefault}` без роли владельца. Как и для PATCH роли, нужно право `member:update`. |
 | BF10 | GET `/user/telegram` | `data.linked` и `data.botUsername` без @. Если имя равно `null`, бот ещё недоступен. Для привязки использовать существующий POST `/user/telegram/link` и открыть `https://t.me/<botUsername>?start=<token>`. Не сохранять ссылку в логах. |
 | BF10 | DELETE `/user/telegram` | Передать JSON `{"confirm":true}` после подтверждения пользователем. Ответ `{"data":{"linked":false}}`. Старые ссылки отозваны, ежедневная сводка, бюджетные уведомления и их продление отключены. Веб-сессия сохраняется. |
