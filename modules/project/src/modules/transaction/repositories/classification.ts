@@ -15,7 +15,8 @@ export class ClassificationRepository {
 
     original(tx: Tx, scope: Scope) {
         return tx.transaction.findFirst({
-            where: scope, select: { cashbox: { select: { archivedAt: true } }, classificationVersion: true }
+            where: scope, select: { cashbox: { select: { archivedAt: true } }, classificationVersion: true,
+                categoryId: true, type: true }
         })
     }
 

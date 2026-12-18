@@ -17,6 +17,7 @@ restore)
     test "$(psql -XAt -d holder_test -c 'SELECT count(*) FROM transfer WHERE "expenseId" IS NOT NULL AND "incomeId" IS NOT NULL')" -ge 1
     # Restore a complete current database and separately exercise adoption of legacy DDL.
     pg_dump -Fc -d holder_test -f /backups/fixture.dump
+    psql -XAt -v ON_ERROR_STOP=1 -d holder_test -c 'SELECT * FROM budget_subscription ORDER BY id' > /tmp/alerts-before
     createdb restored
     pg_restore -e -d restored /backups/fixture.dump
     createdb legacy
@@ -31,6 +32,8 @@ compare)
     diff /tmp/budgets-before /tmp/budgets-after
     diff /tmp/before /tmp/after
     cat /tmp/after
+    psql -XAt -v ON_ERROR_STOP=1 -d restored -c 'SELECT * FROM budget_subscription ORDER BY id' > /tmp/alerts-after
+    diff /tmp/alerts-before /tmp/alerts-after
     echo "T01.1 restored ledger matches"
     ;;
 unchanged)

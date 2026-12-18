@@ -59,7 +59,7 @@ export class CategoryBudgetRepository {
         })
     }
 
-    async expenses(tx: Tx, { projectId, categoryId, startDate }: Budget, until: Date) {
+    async expenses(tx: Tx, { projectId, categoryId, startDate }: Pick<Budget, 'projectId' | 'categoryId' | 'startDate'>, until: Date) {
         return tx.transaction.groupBy({
             by: ['type'], _sum: { amount: true },
             where: {

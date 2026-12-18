@@ -1,9 +1,21 @@
+import { Prisma } from '@prisma/client'
 import { AppError } from '@common/errors'
 import { Money } from '../cashbox/entities/Money'
 import { timestamp } from '../project/summary/contract'
 
 export type Period = { startDate: Date, endDate: Date, finishedAt: Date | null }
 export type Status = 'planned' | 'active' | 'finished'
+
+const Decimal = Prisma.Decimal.clone({ precision: 160 })
+
+export function categorySpent(groups: { type: string, _sum: { amount: Prisma.Decimal | null } }[]) {
+    let spent = new Decimal(0)
+    for (const group of groups) {
+        const amount = new Decimal(group._sum.amount ?? 0)
+        spent = group.type === 'expense' ? spent.plus(amount) : spent.minus(amount)
+    }
+    return spent
+}
 export type Revision = { version: number, amount?: string, finish?: true }
 
 export function invalid() {

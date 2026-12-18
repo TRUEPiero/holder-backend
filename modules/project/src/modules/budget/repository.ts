@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { DirectoryService } from "@services/DirectoryService";
 import { BudgetEntity } from "./entities/Budget";
 import { createData, updateDataRepo } from "./types";
@@ -35,10 +36,11 @@ export class BudgetRepository {
         return new BudgetEntity(created);
     }
 
-    async update(id: number, data: updateDataRepo): Promise<BudgetEntity | null> {
-        const updated = await this.base.updateItem(id, data);
-        if (!updated) return null;
-        return new BudgetEntity(updated);
+    async update(tx: Prisma.TransactionClient, projectId: number, cashboxId: number, id: number, data: updateDataRepo) {
+        const row = await tx.cashboxBudget.update({
+            where: { id, cashboxId, cashbox: { projectId, archivedAt: null } }, data
+        })
+        return new BudgetEntity({ ...row, title: row.title ?? '', description: row.description ?? '' })
     }
 
     async updateMany(ids: number[], data: updateDataRepo ): Promise<BudgetEntity[]> {

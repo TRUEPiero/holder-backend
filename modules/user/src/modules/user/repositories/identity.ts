@@ -14,7 +14,11 @@ export class IdentityRepository {
         })
     }
 
-    disablePreviousRecipient(tx: Tx, id: number, telegramId: string) {
+    async disablePreviousRecipient(tx: Tx, id: number, telegramId: string) {
+        await tx.budgetSubscription.updateMany({
+            where: { userId: id, recipient: { not: telegramId }, enabled: true },
+            data: { enabled: false, version: { increment: 1 } }
+        })
         return tx.dailySubscription.updateMany({
             where: { userId: id, recipient: { not: telegramId }, enabled: true },
             data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }
@@ -28,7 +32,11 @@ export class IdentityRepository {
         })
     }
 
-    disableSubscriptions(tx: Tx, email: string) {
+    async disableSubscriptions(tx: Tx, email: string) {
+        await tx.budgetSubscription.updateMany({
+            where: { user: { email }, enabled: true },
+            data: { enabled: false, version: { increment: 1 } }
+        })
         return tx.dailySubscription.updateMany({
             where: { user: { email }, enabled: true },
             data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }

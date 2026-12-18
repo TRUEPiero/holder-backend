@@ -50,6 +50,7 @@ enum PermissionSetting {
 }
 
 model User {
+  budgetSubscriptions BudgetSubscription[]
   createdCategoryBudgets CategoryBudget[] @relation("BudgetCreator")
   updatedCategoryBudgets CategoryBudget[] @relation("BudgetEditor")
   favorites FavoriteTransaction[]
@@ -95,6 +96,7 @@ model RegisterVerify {
 }
 
 model Project {
+  budgetSubscriptions BudgetSubscription[]
   favorites FavoriteTransaction[]
   dailySubscriptions DailySubscription[]
   tags TransactionTag[]
@@ -229,6 +231,7 @@ model Cashbox {
 }
 
 model CashboxBudget {
+  subscriptions BudgetSubscription[]
   id Int @id @default(autoincrement())
 
   title String?
@@ -477,7 +480,72 @@ model JobRun {
   @@map("job_run")
 }
 
+model BudgetSubscription {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  projectId Int
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  cashboxBudgetId Int?
+  cashboxBudget CashboxBudget? @relation(fields: [cashboxBudgetId], references: [id], onDelete: Restrict)
+  categoryBudgetId Int?
+  categoryBudget CategoryBudget? @relation(fields: [categoryBudgetId], references: [id], onDelete: Restrict)
+  recipient String
+  enabled Boolean @default(true)
+  version Int @default(1)
+  thresholds Int[]
+  reached BudgetThreshold[]
+  deliveries BudgetDelivery[]
+
+  @@unique([userId, cashboxBudgetId])
+  @@unique([userId, categoryBudgetId])
+  @@index([cashboxBudgetId, enabled])
+  @@index([categoryBudgetId, enabled])
+  @@map("budget_subscription")
+}
+
+model BudgetThreshold {
+  subscriptionId Int
+  subscription BudgetSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  threshold Int
+
+  @@id([subscriptionId, threshold])
+  @@map("budget_threshold")
+}
+
+enum BudgetDeliveryState {
+  pending
+  preparing
+  sending
+  sent
+  skipped
+  failed
+  unknown
+}
+
+model BudgetDelivery {
+  id Int @id @default(autoincrement())
+  subscriptionId Int
+  subscription BudgetSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  version Int
+  levels Int[]
+  amount String?
+  spent String?
+  createdAt DateTime @default(now())
+  state BudgetDeliveryState @default(pending)
+  attempts Int @default(0)
+  nextAt DateTime @default(now())
+  claim String?
+  leaseUntil DateTime?
+  reason String?
+
+  @@index([state, nextAt])
+  @@index([state, leaseUntil])
+  @@map("budget_delivery")
+}
+
 model CategoryBudget {
+  subscriptions BudgetSubscription[]
   id Int @id @default(autoincrement())
   projectId Int
   categoryId Int

@@ -1,3 +1,4 @@
+import type { BudgetNotificationService } from '../../budget-notifications/service'
 import type { Transactions } from '../../../../../../src/repositories/transactions'
 import type { ClassificationRepository } from '../repositories/classification'
 import type { PrismaTxClient as Tx } from '@shared-types/index'
@@ -6,7 +7,11 @@ import { classification, normalize, type Selection } from './selection'
 import { conflict, invalid } from './transaction'
 
 export class ClassificationService {
-    constructor(private readonly repo: ClassificationRepository, private readonly transactions: Transactions) {}
+    constructor(
+        private readonly repo: ClassificationRepository,
+        private readonly transactions: Transactions,
+        private readonly alerts: BudgetNotificationService
+    ) {}
 
     async resolve(tx: Tx, projectId: number, { categoryId, tagIds }: Selection) {
         if (categoryId != null) {
@@ -43,6 +48,9 @@ export class ClassificationService {
             const changed = await this.repo.change(tx, scope, input, data)
             if (!changed.count) throw conflict()
             const row = await this.repo.updated(tx, scope)
+            if (original.type === 'expense' && original.categoryId !== row.categoryId) {
+                await this.alerts.payment(tx, projectId, null, [original.categoryId, row.categoryId])
+            }
             return classification(row, projectId)
         })
     }

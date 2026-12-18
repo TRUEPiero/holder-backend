@@ -1,3 +1,5 @@
+import type { BudgetNotificationService } from '../budget-notifications/service'
+import { categorySpent } from './entity'
 import { Prisma } from '@prisma/client'
 import { NotFoundError } from '@common/errors'
 import type { Transactions } from '../../../../../src/repositories/transactions'
@@ -29,7 +31,8 @@ export class CategoryBudgetService {
         private readonly projects: ProjectService,
         private readonly access: SummaryAccess,
         private readonly transactions: Transactions,
-        private readonly repo: CategoryBudgetRepository
+        private readonly repo: CategoryBudgetRepository,
+        private readonly alerts: BudgetNotificationService
     ) {}
 
     private async read<T>(projectId: number, actor: UserEntity, work: (tx: Tx, now: Date) => Promise<T>) {
@@ -50,11 +53,7 @@ export class CategoryBudgetService {
         const endDate = row.finishedAt ?? row.endDate
         const until = now < endDate ? now : endDate
         const rows = until < row.startDate ? [] : await this.repo.expenses(tx, row, until)
-        let spent = new Decimal(0)
-        for (const group of rows) {
-            const amount = new Decimal(group._sum.amount ?? 0)
-            spent = group.type === 'expense' ? spent.plus(amount) : spent.minus(amount)
-        }
+        const spent = categorySpent(rows)
         const totals = {
             amount: card.amount, spent: spent.toFixed(), remaining: new Decimal(card.amount).minus(spent).toFixed()
         }
@@ -99,6 +98,7 @@ export class CategoryBudgetService {
             const changes = revision(row, Boolean(row.category.archivedAt), patch, now)
             const updated = await this.repo.update(tx, row, changes, actor.getId())
             if (!updated.count) throw conflict()
+            if (patch.amount !== undefined) await this.alerts.check(tx, { projectId, kind: 'category', budgetId: id })
             return this.details(tx, await this.require(tx, projectId, id), now)
         })
     }

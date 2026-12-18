@@ -1,3 +1,4 @@
+import type { BudgetNotificationService } from '../../budget-notifications/service'
 import { conflict, validateKey } from '../../favorites/entity'
 import { normalize, type Selection } from '../classification/selection'
 import { invalid } from '../classification/transaction'
@@ -25,7 +26,8 @@ export class TransferService {
         private readonly repo: LedgerRepository,
         private readonly favorites: FavoriteService,
         private readonly transactions: Transactions,
-        private readonly classification: ClassificationService
+        private readonly classification: ClassificationService,
+        private readonly alerts: BudgetNotificationService
     ) {}
 
     async classify(projectId: number, cashboxId: number, id: number, user: UserEntity, input: Selection & { version: number }) {
@@ -156,6 +158,10 @@ export class TransferService {
                 }
             }
             const legs = await action(tx)
+            // Transfers have two legs. Reversals of income never affect spending.
+            if (legs.length === 1 && (command[0] === 'cancel' ? legs[0].type === 'income' : legs[0].type === 'expense')) {
+                await this.alerts.payment(tx, projectId, legs[0].cashboxId, [legs[0].categoryId])
+            }
             if (key) {
                 const data = { fingerprint, result: JSON.stringify(legs), expiresAt: new Date(Date.now() + retention) }
                 await this.repo.remember(tx, authorId, key, data)

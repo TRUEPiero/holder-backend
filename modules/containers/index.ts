@@ -1,3 +1,7 @@
+import { BudgetDeliveryRepository } from '../project/src/modules/budget-notifications/repositories/delivery'
+import { BudgetDeliveryService } from '../project/src/modules/budget-notifications/delivery-service'
+import { BudgetNotificationRepository } from '../project/src/modules/budget-notifications/repository'
+import { BudgetNotificationService } from '../project/src/modules/budget-notifications/service'
 import { CategoryBudgetRepository } from '../project/src/modules/category-budgets/repository'
 import { CategoryBudgetService } from '../project/src/modules/category-budgets/service'
 import { telegram } from './telegram'
@@ -96,10 +100,13 @@ const favoriteRepository = new FavoriteRepository(db)
 const ledgerRepository = new LedgerRepository()
 const catalogRepository = new CatalogRepository(db)
 const classificationRepository = new ClassificationRepository()
-const classificationService = new ClassificationService(classificationRepository, transactions)
 const summaryAccessRepository = new SummaryAccessRepository()
 const summaryAccess = new SummaryAccess(summaryAccessRepository)
 const reportRepository = new ReportRepository(db)
+const categoryBudgets = new CategoryBudgetRepository()
+const alertRepository = new BudgetNotificationRepository()
+const budgetNotifications = new BudgetNotificationService(alertRepository, transactions, summaryAccess, reportRepository, categoryBudgets)
+const classificationService = new ClassificationService(classificationRepository, transactions, budgetNotifications)
 const historyRepository = new HistoryRepository(db)
 const budgetAccountRepository = new BudgetAccountRepository(db)
 const snapshotRepository = new SnapshotRepository()
@@ -168,7 +175,7 @@ const inviteService = new ProjectInviteService(codes, userService, memberService
 
 const cashboxService = new CashboxService(cashboxRepo, projectService, cacheService);
 
-const budgetService = new BudgetService(budgetRepo, projectService, budgetAccountRepository, reportRepository);
+const budgetService = new BudgetService(budgetRepo, projectService, budgetAccountRepository, reportRepository, transactions, budgetNotifications)
 
 const cashboxSettingValuesService = new CashboxSettingValuesService(cashboxSettingRepo, projectService, cacheService);
 const projectSettingValuesService = new ProjectSettingValueService(projectSettingRepo, projectService, cacheService);
@@ -187,14 +194,16 @@ const monitoringService = new MonitoringService(userService, projectService, cas
 const transactionService = new TransactionService(transactionRepo, projectService, cacheService, reportRepository, historyRepository);
 const transactionTagService = new TransactionTagService(transactionTagRepo, projectService);
 const favorites = new FavoriteService(projectService, favoriteRepository, transactions)
-const transferService = new TransferService(projectService, ledgerRepository, favorites, transactions, classificationService);
+const transferService = new TransferService(projectService, ledgerRepository, favorites, transactions, classificationService, budgetNotifications)
 
 const eventService = new EventService(eventRepository);
 
 const snapshotService = new SnapshotService(transactions, snapshotRepository, summaryAccess, summaryQueries, userService)
 
 export const container = {
-    categoryBudgets: new CategoryBudgetService(projectService, summaryAccess, transactions, new CategoryBudgetRepository()),
+    budgetNotifications,
+    budgetDelivery: new BudgetDeliveryService(new BudgetDeliveryRepository(db), alertRepository, transactions, summaryAccess, userService, i18n),
+    categoryBudgets: new CategoryBudgetService(projectService, summaryAccess, transactions, categoryBudgets, budgetNotifications),
     session: (jwt: ConstructorParameters<typeof AuthTokenService>[0]) =>
         new SessionService(cacheService, new AuthTokenService(jwt)),
     cookies: (cookie: ConstructorParameters<typeof AuthCookieService>[0]) => new AuthCookieService(cookie),

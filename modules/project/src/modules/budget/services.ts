@@ -1,8 +1,10 @@
+import type { Transactions } from '../../../../../src/repositories/transactions'
+import type { BudgetNotificationService } from '../budget-notifications/service'
 import { budgetInsights } from './insights'
 import type { ReportRepository } from '../transaction/repositories/report'
 import type { BudgetEntity } from './entities/Budget'
 import type { BudgetAccountRepository } from './repositories/accounts'
-import { AlreadyExistError, InvalidFieldError, NotCreatedError, NotFoundError, NotUpdatedError } from "@common/errors";
+import { AlreadyExistError, InvalidFieldError, NotCreatedError, NotFoundError } from "@common/errors";
 import { UserEntity } from "../../../../user/src/modules/user/entities/User";
 import { BudgetRepository } from "./repository";
 import { ProjectService } from "../project/services";
@@ -14,7 +16,9 @@ export class BudgetService {
         private repo: BudgetRepository,
         private projectService: ProjectService,
         private readonly accounts: BudgetAccountRepository,
-        private readonly reports: ReportRepository
+        private readonly reports: ReportRepository,
+        private readonly transactions: Transactions,
+        private readonly alerts: BudgetNotificationService
     ) {}
 
     public async getById(id: number, user: UserEntity, cashboxId: number, projectId: number) {
@@ -118,11 +122,16 @@ export class BudgetService {
         await this.projectService.authorize(projectId, user, ['cashbox:read', 'budget:update'], 'all')
 
         await this.accounts.requireActive(projectId, cashboxId)
-        const budget = await this.getById(id, user, cashboxId, projectId);
-        const updateData = budget.update(data.amount === undefined ? data : { ...data, amount: new Money(String(data.amount)).get() });
+        await this.getById(id, user, cashboxId, projectId)
+        const { title, description, startDate, endDate, isActive, amount } = data
+        const updateData = { title, description, startDate, endDate, isActive,
+            amount: amount === undefined ? undefined : new Money(String(amount)).get() }
 
-        const updated = await this.repo.update(id, updateData);
-        if(!updated) throw new NotUpdatedError("BUDGET");
+        const updated = await this.transactions.run(async tx => {
+            const row = await this.repo.update(tx, projectId, cashboxId, id, updateData)
+            await this.alerts.check(tx, { projectId, kind: 'cashbox', budgetId: id })
+            return row
+        })
 
         return this.summary(projectId, updated, new Date())
     }

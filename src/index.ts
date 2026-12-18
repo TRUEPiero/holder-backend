@@ -1,3 +1,5 @@
+import { container } from '../modules/containers'
+import { telegram } from '../modules/containers/telegram'
 import { startDailyWorker } from '../modules/bot/daily/delivery'
 import { health } from './plugins/health'
 import { startBalanceWorker } from '../modules/events/src/balance'
@@ -22,6 +24,7 @@ await initRedis();
 await initCron();
 await BotController.start();
 startBalanceWorker()
+if (process.env.BOT_TOKEN) container.budgetDelivery.start((recipient, text) => telegram().sendDaily(recipient, text))
 if (process.env.BOT_TOKEN && process.env.DAILY_SUMMARY_WORKER !== 'false') startDailyWorker()
 
 const app = new Elysia()
