@@ -1,0 +1,37 @@
+import type { Prisma } from '@prisma/client'
+
+type Tx = Prisma.TransactionClient
+
+export class IdentityRepository {
+    register(tx: Tx, email: string, name: string, hash: string) {
+        return tx.user.create({ data: { email, name, password: hash } })
+    }
+
+    bind(tx: Tx, id: number, sessionVersion: number, telegramId: string, username?: string) {
+        return tx.user.updateMany({
+            where: { id, sessionVersion },
+            data: { telegramId, telegram: username ?? null }
+        })
+    }
+
+    disablePreviousRecipient(tx: Tx, id: number, telegramId: string) {
+        return tx.dailySubscription.updateMany({
+            where: { userId: id, recipient: { not: telegramId }, enabled: true },
+            data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }
+        })
+    }
+
+    reset(tx: Tx, email: string, sessionVersion: number, hash: string) {
+        return tx.user.updateMany({
+            where: { email, sessionVersion },
+            data: { password: hash, sessionVersion: { increment: 1 }, telegramId: null, telegram: null }
+        })
+    }
+
+    disableSubscriptions(tx: Tx, email: string) {
+        return tx.dailySubscription.updateMany({
+            where: { user: { email }, enabled: true },
+            data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }
+        })
+    }
+}

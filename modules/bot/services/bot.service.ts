@@ -3,23 +3,7 @@ import {Bot, InputFile} from 'grammy';
 import { BotContext } from '../core/context';
 
 export class BotService {
-    private static instance: BotService;
-    private bot: Bot<BotContext>;
-
-    private constructor(bot: Bot<BotContext>) {
-        this.bot = bot
-    }
-
-    static init(bot: Bot<BotContext>) {
-        BotService.instance = new BotService(bot);
-    } 
-
-    static getInstance() {
-        if (!BotService.instance) {
-            throw new Error('BotService not initialized. Call BotService.init() first.');
-        }
-        return BotService.instance;
-    }
+    constructor(private readonly bot: Bot<BotContext>) {}
 
     async sendMessage(chat_id: number | string, text: string, options?: any) {
         await this.bot.api.sendMessage(chat_id, text, options);

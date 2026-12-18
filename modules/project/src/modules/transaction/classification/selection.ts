@@ -1,7 +1,6 @@
 import type { Prisma } from '@prisma/client'
-import { NotFoundError } from '@common/errors'
 import { categoryView } from './catalog'
-import { conflict, invalid } from './transaction'
+import { invalid } from './transaction'
 
 export type Selection = { categoryId?: number | null, tagIds?: number[] }
 
@@ -16,36 +15,6 @@ export function normalize({ categoryId, tagIds, tag }: Selection & { tag?: unkno
         !tagIds.every(validId) || new Set(tagIds).size !== tagIds.length) throw invalid()
     const [first, ...others] = tagIds
     return { categoryId, tagIds: tagIds.length ? [first, ...others.sort((a, b) => a - b)] : [] }
-}
-
-type Tx = Pick<Prisma.TransactionClient, 'category' | 'transactionTag' | 'tagSet' | 'tagSetMember'>
-
-async function extraSet(tx: Tx, projectId: number, ids: number[]) {
-    if (!ids.length) return null
-    const key = ids.join(',')
-    const set = await tx.tagSet.upsert({
-        where: { projectId_key: { projectId, key } },
-        create: { projectId, key }, update: { key }, select: { id: true }
-    })
-    await tx.tagSetMember.createMany({
-        data: ids.map(tagId => ({ projectId, setId: set.id, tagId })), skipDuplicates: true
-    })
-    return set.id
-}
-
-export async function resolveSelection(tx: Tx, projectId: number, { categoryId, tagIds }: Selection) {
-    if (categoryId != null) {
-        const category = await tx.category.findFirst({ where: { id: categoryId, projectId } })
-        if (!category) throw new NotFoundError('CATEGORY')
-        if (category.archivedAt) throw conflict()
-    }
-    const category = categoryId === undefined ? {} : { categoryId }
-    if (tagIds === undefined) return category
-    if (tagIds.length) {
-        const count = await tx.transactionTag.count({ where: { projectId, id: { in: tagIds } } })
-        if (count !== tagIds.length) throw new NotFoundError('TAG')
-    }
-    return { ...category, tagId: tagIds[0] ?? null, extraTagSetId: await extraSet(tx, projectId, tagIds.slice(1)) }
 }
 
 export const classificationInclude = {

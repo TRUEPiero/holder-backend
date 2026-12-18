@@ -113,7 +113,9 @@ test('S03 and S04b empty project and nonzero opening balance', async () => {
 
 
 const { parseSummary } = await import('../modules/project/src/modules/project/summary/contract')
-const { authorizeSummary } = await import('../modules/project/src/modules/project/summary/access')
+const { SummaryAccess } = await import('../modules/project/src/modules/project/summary/access')
+const { SummaryAccessRepository } = await import('../modules/project/src/modules/project/summary/repositories/access')
+const access = new SummaryAccess(new SummaryAccessRepository())
 
 test('S09–S11 role changes and mixed account selections', async () => {
     const { id } = await project()
@@ -126,7 +128,7 @@ test('S09–S11 role changes and mixed account selections', async () => {
     const filter = parseSummary(String(id), { start, end })
     const session = await loginAs(row.email)
     const check = () => container.projectSummaryService.get(actor, filter)
-    await authorizeSummary(db, user, filter)
+    await access.authorize(db, user, filter)
     await expect(check()).rejects.toThrow('ACCESS_DENIED')
     const role = await db.memberRole.create({ data: { name: crypto.randomUUID() } })
     const member = await db.projectMember.create({ data: { projectId: id, roleId: role.id, userId: row.id } })
@@ -165,12 +167,12 @@ test('S09–S11 role changes and mixed account selections', async () => {
         const response = await request(id, period + '&cashboxIds=' + own.id + ',' + other)
         expect(response.status).toBe(404)
         expect(await response.json()).toMatchObject({ code: 'CASHBOX_NOT_FOUND' })
-        await expect(authorizeSummary(db, user, { ...filter, cashboxIds: [own.id, other] }))
+        await expect(access.authorize(db, user, { ...filter, cashboxIds: [own.id, other] }))
             .rejects.toThrow('CASHBOX_NOT_FOUND')
     }
     await db.project.update({ where: { id }, data: { archivedAt: new Date() } })
     expect((await request(id)).status).toBe(404)
-    await expect(authorizeSummary(db, user, filter)).rejects.toThrow('PROJECT_NOT_FOUND')
+    await expect(access.authorize(db, user, filter)).rejects.toThrow('PROJECT_NOT_FOUND')
 })
 
 

@@ -1,7 +1,7 @@
 import type { BotContext } from '../core/context'
 import { container } from '../../containers'
 import { Money } from '../../project/src/modules/cashbox/entities/Money'
-import { invalid } from '../../project/src/modules/favorites/repository'
+import { invalid } from '../../project/src/modules/favorites/entity'
 import { accountChoices, actor, pageSize } from '../quick-entry/access'
 import type { Owner } from '../quick-entry/store'
 import { cancel, show, type Choice, type Field, type Menu } from './state'

@@ -1,13 +1,12 @@
 import { EventHandler } from "./interfaces";
-import { deactivateExpiredEvent } from "./actions/budget/deactivateExpired";
 
 export class HandlersRegister {
 
     private handlers = new Map<string, EventHandler>();
 
-    constructor() {
+    constructor(deactivate: EventHandler) {
         this.register([
-            {key: 'budget.deactivateExpired',  handler: new deactivateExpiredEvent()},
+            {key: 'budget.deactivateExpired',  handler: deactivate},
         ])
     }
     

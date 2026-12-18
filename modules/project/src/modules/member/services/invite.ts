@@ -1,3 +1,4 @@
+import type { AcceptanceRepository } from '../repositories/acceptance'
 import { AppError } from '@common/errors'
 import { MailService } from '../../../../../user/src/lib/mail'
 import { Confirmations } from '../../../../../user/src/common/services/confirmation'
@@ -8,7 +9,8 @@ import { MembershipService } from './membership'
 
 export class ProjectInviteService {
     constructor(private codes: Confirmations, private users: UserService,
-        private members: MembershipService, private projects: ProjectService, private mail: MailService) {}
+        private members: MembershipService, private projects: ProjectService, private mail: MailService,
+        private readonly repo: AcceptanceRepository) {}
 
     async sendInviteToUser(projectId: number, email: string, user: UserEntity) {
         await this.projects.authorize(projectId, user, 'member:invite')
@@ -24,13 +26,10 @@ export class ProjectInviteService {
                 const inviter = await this.users.getById(inviterId)
                 await this.projects.authorize(projectId, inviter, 'member:invite')
                 const where = { projectId_userId: { projectId, userId } }
-                const current = await tx.projectMember.findUnique({ where })
+                const current = await this.repo.membership(tx, where)
                 if (current && !current.isDeleted) throw new AppError('ALREADY_MEMBER', 409)
-                const role = await tx.memberRole.findUniqueOrThrow({ where: { name: 'viewer' } })
-                return tx.projectMember.upsert({
-                    where, create: { projectId, userId, roleId: role.id },
-                    update: { isDeleted: false, roleId: role.id }
-                })
+                const role = await this.repo.viewer(tx)
+                return this.repo.accept(tx, where, projectId, userId, role)
             })
         return this.members.getById(member.id)
     }

@@ -3,7 +3,9 @@ import { assertTestTargets } from './guard'
 assertTestTargets(process.env)
 const { Confirmations } = await import('../modules/user/src/common/services/confirmation')
 const { default: db } = await import('../src/common/prisma')
-const codes = new Confirmations()
+const { ConfirmationRepository } = await import('../modules/user/src/common/repositories/confirmation')
+const { Transactions } = await import('../src/repositories/transactions')
+const codes = new Confirmations(new ConfirmationRepository(db), new Transactions(db))
 afterAll(() => db.$disconnect())
 
 async function fixture() {

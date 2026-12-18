@@ -1,16 +1,13 @@
-import db from '@common/prisma'
+import type { Transactions } from '../../../../../../src/repositories/transactions'
+import type { CatalogRepository } from '../repositories/catalog'
 import { AccessDeniedError, NotFoundError } from '@common/errors'
 import type { Category } from '@prisma/client'
 import type { ProjectService } from '../../project/services'
 import type { UserEntity } from '../../../../../user/src/modules/user/entities/User'
 import { ProjectPolicy } from '../../../policies/project.policy'
-import { conflict, invalid, serializable } from './transaction'
+import { conflict, invalid } from './transaction'
 
-type Page = { limit?: number, afterId?: number }
-
-function pageOptions(projectId: number, { limit = 50, afterId = 0 }: Page) {
-    return { where: { projectId, id: { gt: afterId } }, take: limit + 1, orderBy: { id: 'asc' } as const }
-}
+export type Page = { limit?: number, afterId?: number }
 
 function page<T extends { id: number }>(rows: T[], limit = 50) {
     const data = rows.slice(0, limit)
@@ -28,7 +25,11 @@ export function categoryView({ id, title, parentId, archivedAt }: Category) {
 }
 
 export class CatalogService {
-    constructor(private readonly projects: ProjectService) {}
+    constructor(
+        private readonly projects: ProjectService,
+        private readonly repo: CatalogRepository,
+        private readonly transactions: Transactions
+    ) {}
 
     private async authorizeManager(projectId: number, user: UserEntity) {
         const project = await this.projects.authorize(projectId, user, 'project:update')
@@ -38,10 +39,7 @@ export class CatalogService {
 
     async categories(projectId: number, user: UserEntity, query: Page) {
         await this.projects.authorize(projectId, user, 'transaction:read')
-        const options = pageOptions(projectId, query)
-        const rows = await db.category.findMany({
-            ...options, where: { ...options.where, archivedAt: null }
-        })
+        const rows = await this.repo.categories(projectId, query)
         return page(rows.map(categoryView), query.limit)
     }
 
@@ -49,48 +47,43 @@ export class CatalogService {
         await this.authorizeManager(projectId, user)
         const title = titleOf(input.title)
         const parentId = input.parentId ?? null
-        return serializable(async tx => {
+        return this.transactions.serializable(conflict, async tx => {
             if (parentId !== null) {
-                const parent = await tx.category.findFirst({ where: { projectId, id: parentId } })
+                const parent = await this.repo.parent(tx, projectId, parentId)
                 if (!parent) throw new NotFoundError('CATEGORY')
                 if (parent.archivedAt) throw conflict()
                 if (parent.parentId !== null) throw invalid()
             }
-            return categoryView(await tx.category.create({ data: { projectId, title, parentId } }))
+            return categoryView(await this.repo.create(tx, projectId, title, parentId))
         })
     }
 
     async update(projectId: number, id: number, user: UserEntity, input: { title?: string, archived?: boolean }) {
         await this.authorizeManager(projectId, user)
         if ((input.title !== undefined) === (input.archived !== undefined)) throw invalid()
-        return serializable(async tx => {
-            const row = await tx.category.findFirst({ where: { projectId, id } })
+        return this.transactions.serializable(conflict, async tx => {
+            const row = await this.repo.category(tx, projectId, id)
             if (!row) throw new NotFoundError('CATEGORY')
             if (row.archivedAt) {
                 if (input.archived) return categoryView(row)
                 throw conflict()
             }
-            if (input.archived && await tx.category.findFirst({ where: { projectId, parentId: id, archivedAt: null } }))
+            if (input.archived && await this.repo.activeChild(tx, projectId, id))
                 throw conflict()
             const data = input.title !== undefined ? { title: titleOf(input.title) } : { archivedAt: new Date() }
-            return categoryView(await tx.category.update({ where: { id, projectId }, data }))
+            return categoryView(await this.repo.update(tx, projectId, id, data))
         })
     }
 
     async tags(projectId: number, user: UserEntity, query: Page) {
         await this.projects.authorize(projectId, user, 'transaction:read')
-        const rows = await db.transactionTag.findMany({
-            ...pageOptions(projectId, query), select: { id: true, title: true }
-        })
+        const rows = await this.repo.tags(projectId, query)
         return page(rows, query.limit)
     }
 
     async tag(projectId: number, user: UserEntity, input: string) {
         await this.projects.authorize(projectId, user, 'transaction:create')
         const title = titleOf(input)
-        return db.transactionTag.upsert({
-            where: { projectId_title: { projectId, title } },
-            create: { projectId, title }, update: { title }, select: { id: true, title: true }
-        })
+        return this.repo.tag(projectId, title)
     }
 }

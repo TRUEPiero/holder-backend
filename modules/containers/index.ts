@@ -1,3 +1,38 @@
+import { telegram } from './telegram'
+import { i18n } from '../bot/core/i18n'
+import { getRedis } from '@common/redis'
+import { AuthTokenService } from '../user/src/common/services/token'
+import { AuthCookieService } from '../user/src/common/services/cookie'
+import { SessionService } from '../user/src/common/services/session'
+import { DailyDeliveryService } from '../bot/daily/delivery-service'
+import { dailyQueue } from './daily-queue'
+import { DeliveryRepository } from '../bot/daily/repositories/delivery'
+import { Subscriptions } from '../bot/daily/subscriptions'
+import { SubscriptionRepository } from '../bot/daily/repositories/subscription'
+import { EntryAccess } from '../bot/quick-entry/access-service'
+import { EntryRepository } from '../bot/quick-entry/repository'
+import { BalanceService } from '../events/src/balance-service'
+import { BalanceRepository } from '../events/src/repositories/balance'
+import { HandlersRegister } from '../events/src/register'
+import { DeactivateExpiredEvent } from '../events/src/actions/budget/deactivateExpired'
+import { AcceptanceRepository } from '../project/src/modules/member/repositories/acceptance'
+import { IdentityRepository } from '../user/src/modules/user/repositories/identity'
+import { ConfirmationRepository } from '../user/src/common/repositories/confirmation'
+import { SnapshotService } from '../bot/daily/snapshot-service'
+import { SnapshotRepository } from '../bot/daily/repositories/snapshot'
+import { BudgetAccountRepository } from '../project/src/modules/budget/repositories/accounts'
+import { HistoryRepository } from '../project/src/modules/transaction/repositories/history'
+import { ReportRepository } from '../project/src/modules/transaction/repositories/report'
+import * as analyticsQueries from '../project/src/modules/project/analytics/repository'
+import * as summaryQueries from '../project/src/modules/project/summary/repository'
+import { SummaryAccess } from '../project/src/modules/project/summary/access'
+import { SummaryAccessRepository } from '../project/src/modules/project/summary/repositories/access'
+import { ClassificationService } from '../project/src/modules/transaction/classification/update'
+import { ClassificationRepository } from '../project/src/modules/transaction/repositories/classification'
+import { CatalogRepository } from '../project/src/modules/transaction/repositories/catalog'
+import { LedgerRepository } from '../project/src/modules/transaction/repositories/ledger'
+import { FavoriteRepository } from '../project/src/modules/favorites/repository'
+import { transactions } from './jobs'
 import db from '@common/prisma'
 import { FinancialAnalyticsService } from '../project/src/modules/project/analytics/service'
 import { ProjectSummaryService } from '../project/src/modules/project/summary/service'
@@ -55,26 +90,45 @@ import { NotificationService } from "../project/src/modules/notification/service
 import { EventService } from "../events/src/service";
 import { EventRepository } from "../events/src/repository";
 
-const codes = new Confirmations();
+const favoriteRepository = new FavoriteRepository(db)
+const ledgerRepository = new LedgerRepository()
+const catalogRepository = new CatalogRepository(db)
+const classificationRepository = new ClassificationRepository()
+const classificationService = new ClassificationService(classificationRepository, transactions)
+const summaryAccessRepository = new SummaryAccessRepository()
+const summaryAccess = new SummaryAccess(summaryAccessRepository)
+const reportRepository = new ReportRepository(db)
+const historyRepository = new HistoryRepository(db)
+const budgetAccountRepository = new BudgetAccountRepository(db)
+const snapshotRepository = new SnapshotRepository()
+const confirmationRepository = new ConfirmationRepository(db)
+const identityRepository = new IdentityRepository()
+const acceptanceRepository = new AcceptanceRepository()
+const balanceRepository = new BalanceRepository(db)
+const entryRepository = new EntryRepository(db)
+const subscriptionRepository = new SubscriptionRepository(db)
+const subscriptions = new Subscriptions(subscriptionRepository)
+const deliveryRepository = new DeliveryRepository(db)
+const codes = new Confirmations(confirmationRepository, transactions);
 const mail = new MailService();
 
 // bases
-const userBase = new DirectoryService<'user'>('user', []);
+const userBase = new DirectoryService<'user'>('user', [], db);
 
-const projectBase = new DirectoryService<'project'>('project', ['owner']);
-const memberRoleBase = new DirectoryService<'memberRole'>('memberRole', [])
-const memberBase = new DirectoryService<'projectMember'>('projectMember', ['user', 'project']);
-const cashboxBase = new DirectoryService<'cashbox'>('cashbox', ['project']);
-const budgetBase = new DirectoryService<'cashboxBudget'>('cashboxBudget', ['cashbox'])
-const settingBase = new DirectoryService<'settingDefinition'>('settingDefinition', []);
-const settingGroupBase = new DirectoryService<'settingGroup'>('settingGroup', []);
-const userSettingBase = new DirectoryService<'userSettings'>('userSettings', []);
-const projectSettingBase = new DirectoryService<'projectSettings'>('projectSettings', []);
-const cashboxSettingBase = new DirectoryService<'cashboxSettings'>('cashboxSettings', []);
-const transactionBase = new DirectoryService<'transaction'>('transaction', ['cashbox', 'author', 'tag']);
-const transactionTagBase = new DirectoryService<'transactionTag'>('transactionTag', []);
+const projectBase = new DirectoryService<'project'>('project', ['owner'], db);
+const memberRoleBase = new DirectoryService<'memberRole'>('memberRole', [], db)
+const memberBase = new DirectoryService<'projectMember'>('projectMember', ['user', 'project'], db);
+const cashboxBase = new DirectoryService<'cashbox'>('cashbox', ['project'], db);
+const budgetBase = new DirectoryService<'cashboxBudget'>('cashboxBudget', ['cashbox'], db)
+const settingBase = new DirectoryService<'settingDefinition'>('settingDefinition', [], db);
+const settingGroupBase = new DirectoryService<'settingGroup'>('settingGroup', [], db);
+const userSettingBase = new DirectoryService<'userSettings'>('userSettings', [], db);
+const projectSettingBase = new DirectoryService<'projectSettings'>('projectSettings', [], db);
+const cashboxSettingBase = new DirectoryService<'cashboxSettings'>('cashboxSettings', [], db);
+const transactionBase = new DirectoryService<'transaction'>('transaction', ['cashbox', 'author', 'tag'], db);
+const transactionTagBase = new DirectoryService<'transactionTag'>('transactionTag', [], db);
 
-const eventBase = new DirectoryService<'events'>('events', []);
+const eventBase = new DirectoryService<'events'>('events', [], db);
 
 // repos
 const userRepo = new UserRepository(userBase);
@@ -96,23 +150,23 @@ const transactionTagRepo = new TransactionTagRepository(transactionTagBase);
 const eventRepository = new EventRepository(eventBase);
 
 // services
-const cacheService = new CacheService();
-const notificationService = new NotificationService();
+const cacheService = new CacheService(getRedis());
+const notificationService = new NotificationService(telegram, i18n);
 
-const userService = new UserService(userRepo, codes, mail);
+const userService = new UserService(userRepo, codes, mail, identityRepository);
 const authService = new AuthService(userService);
-const registerService = new RegisterService(codes, userService, mail);
+const registerService = new RegisterService(codes, userService, mail, identityRepository);
 
-const projectSummaryService = new ProjectSummaryService(db)
+const projectSummaryService = new ProjectSummaryService(transactions, summaryAccess, summaryQueries)
 const projectService = new ProjectService(projectRepo, cacheService);
 
 const memberRoleService = new MemberRoleService(memberRoleRepo);
 const memberService = new MembershipService(memberRepo, projectService, memberRoleService,cacheService);
-const inviteService = new ProjectInviteService(codes, userService, memberService, projectService, mail)
+const inviteService = new ProjectInviteService(codes, userService, memberService, projectService, mail, acceptanceRepository)
 
 const cashboxService = new CashboxService(cashboxRepo, projectService, cacheService);
 
-const budgetService = new BudgetService(budgetRepo, projectService);
+const budgetService = new BudgetService(budgetRepo, projectService, budgetAccountRepository, reportRepository);
 
 const cashboxSettingValuesService = new CashboxSettingValuesService(cashboxSettingRepo, projectService, cacheService);
 const projectSettingValuesService = new ProjectSettingValueService(projectSettingRepo, projectService, cacheService);
@@ -128,13 +182,24 @@ const userSettingGroupService = new SettingGroupService(settingGroupRepo, userSe
 
 const monitoringService = new MonitoringService(userService, projectService, cashboxService, cashboxSettingService, projectSettingService, notificationService)
 
-const transactionService = new TransactionService(transactionRepo, projectService, cacheService);
+const transactionService = new TransactionService(transactionRepo, projectService, cacheService, reportRepository, historyRepository);
 const transactionTagService = new TransactionTagService(transactionTagRepo, projectService);
-const transferService = new TransferService(projectService);
+const favorites = new FavoriteService(projectService, favoriteRepository, transactions)
+const transferService = new TransferService(projectService, ledgerRepository, favorites, transactions, classificationService);
 
 const eventService = new EventService(eventRepository);
 
+const snapshotService = new SnapshotService(transactions, snapshotRepository, summaryAccess, summaryQueries, userService)
+
 export const container = {
+    session: (jwt: ConstructorParameters<typeof AuthTokenService>[0]) =>
+        new SessionService(cacheService, new AuthTokenService(jwt)),
+    cookies: (cookie: ConstructorParameters<typeof AuthCookieService>[0]) => new AuthCookieService(cookie),
+    subscriptions,
+    entryAccess: new EntryAccess(entryRepository, userService, projectService),
+    snapshotService,
+    dailyDelivery: new DailyDeliveryService(deliveryRepository, dailyQueue, snapshotService, projectService),
+    balance: new BalanceService(balanceRepository, userService, cacheService, monitoringService),
     monitoringService,
     cacheService,
 
@@ -143,12 +208,12 @@ export const container = {
     registerService,
     projectService,
     projectSummaryService,
-    financialAnalytics: new FinancialAnalyticsService(db),
+    financialAnalytics: new FinancialAnalyticsService(transactions, summaryAccess, analyticsQueries),
     cashboxService,
     budgetService,
     transactionService,
-    favorites: new FavoriteService(projectService),
-    catalog: new CatalogService(projectService),
+    favorites,
+    catalog: new CatalogService(projectService, catalogRepository, transactions),
     transactionTagService,
     transferService,
     memberService,
@@ -159,5 +224,6 @@ export const container = {
     projectSettingGroupService,
     cashboxSettingGroupService,
     userSettingGroupService,
+    handlers: new HandlersRegister(new DeactivateExpiredEvent(budgetAccountRepository)),
     eventService
 };

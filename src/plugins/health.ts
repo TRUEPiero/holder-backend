@@ -1,11 +1,7 @@
 import { Elysia } from 'elysia'
-import db from '@common/prisma'
-import { getRedis } from '@common/redis'
+import { probes as defaults } from '../../modules/containers/health'
 
-export function health(probes: (() => PromiseLike<unknown>)[] = [
-    () => db.$queryRaw`SELECT 1`,
-    () => getRedis().ping()
-]) {
+export function health(probes: (() => PromiseLike<unknown>)[] = defaults) {
     return new Elysia()
         .get('/health/live', () => ({ live: true }))
         .get('/health/ready', async ({ set }) => {

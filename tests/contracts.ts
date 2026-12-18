@@ -1,7 +1,7 @@
 import type { TransactionRepository } from '../modules/project/src/modules/transaction/repositories/transaction'
-import type { history } from '../modules/project/src/modules/transaction/repositories/history'
+import type { HistoryRepository } from '../modules/project/src/modules/transaction/repositories/history'
 
-export function check(repo: TransactionRepository, result: Awaited<ReturnType<typeof history>>) {
+export function check(repo: TransactionRepository, result: Awaited<ReturnType<HistoryRepository['history']>>) {
     void repo.findByFilter({cashboxId: 1})
     // @ts-expect-error a string must not be accepted as an account ID
     void repo.findByFilter({cashboxId: 'other'})

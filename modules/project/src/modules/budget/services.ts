@@ -1,7 +1,7 @@
 import { budgetInsights } from './insights'
-import { spending } from '../transaction/repositories/report'
+import type { ReportRepository } from '../transaction/repositories/report'
 import type { BudgetEntity } from './entities/Budget'
-import db from '@common/prisma'
+import type { BudgetAccountRepository } from './repositories/accounts'
 import { AlreadyExistError, InvalidFieldError, NotCreatedError, NotFoundError, NotUpdatedError } from "@common/errors";
 import { UserEntity } from "../../../../user/src/modules/user/entities/User";
 import { BudgetRepository } from "./repository";
@@ -12,7 +12,9 @@ import { Money } from '../cashbox/entities/Money'
 export class BudgetService {
     constructor (
         private repo: BudgetRepository,
-        private projectService: ProjectService
+        private projectService: ProjectService,
+        private readonly accounts: BudgetAccountRepository,
+        private readonly reports: ReportRepository
     ) {}
 
     public async getById(id: number, user: UserEntity, cashboxId: number, projectId: number) {
@@ -34,7 +36,7 @@ export class BudgetService {
 
     private async summary(projectId: number, budget: BudgetEntity, now: Date) {
         const data = budget.response()
-        const spendingTotals = await spending(projectId, data.cashboxId, data.startDate, data.endDate, data.amount)
+        const spendingTotals = await this.reports.spending(projectId, data.cashboxId, data.startDate, data.endDate, data.amount)
         const totals = { amount: data.amount.toFixed(), ...spendingTotals }
         return { ...data, ...totals, ...budgetInsights(data, totals, now) }
     }
@@ -79,7 +81,7 @@ export class BudgetService {
     public async create(user: UserEntity, data: createBody, cashboxId: number, projectId: number) {
         await this.projectService.authorize(projectId, user, ["cashbox:read", 'budget:create'], "all");
         
-        if (!await db.cashbox.findFirst({ where: { id: cashboxId, projectId, archivedAt: null }, select: { id: true } }))
+        if (!await this.accounts.active(projectId, cashboxId))
             throw new NotFoundError('CASHBOX')
         const { title, description, amount, startDate, endDate } = data;
 
@@ -115,7 +117,7 @@ export class BudgetService {
     public async update(id: number, user: UserEntity, data: updateData, cashboxId: number, projectId: number) {
         await this.projectService.authorize(projectId, user, ['cashbox:read', 'budget:update'], 'all')
 
-        await db.cashbox.findFirstOrThrow({ where: { id: cashboxId, projectId, archivedAt: null } })
+        await this.accounts.requireActive(projectId, cashboxId)
         const budget = await this.getById(id, user, cashboxId, projectId);
         const updateData = budget.update(data.amount === undefined ? data : { ...data, amount: new Money(String(data.amount)).get() });
 

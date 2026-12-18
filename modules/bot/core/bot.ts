@@ -1,7 +1,7 @@
 import { dialogStore, dialogKey } from './dialogs'
 import { container } from '../../containers'
 import {Bot, session, type ApiClientOptions} from 'grammy';
-import { BotService } from '../services/bot.service';
+import { connectBot } from '../../containers/telegram'
 import { errorHandler } from './error-handler';
 import { BotContext } from './context';
 import { setupHandlers } from '../handlers';
@@ -17,7 +17,7 @@ export async function startBot() {
     }
 
     const bot = createBot(token)
-    BotService.init(bot)
+    connectBot(bot)
     void bot.start().catch(() => console.error('[Bot] polling failed'))
 }
 

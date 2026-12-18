@@ -1,13 +1,10 @@
 import { Elysia } from 'elysia'
 import { schema } from './schemas';
-import { AuthTokenService } from '../../common/services/token';
-import { AuthCookieService } from '../../common/services/cookie';
 import { container } from '../../../../containers';
 import { jwtPlugin } from '@plugins/jwt';
-import { SessionService } from '../../common/services/session';
 import { UnautorizedError } from '@common/errors';
 
-const { authService, userService, cacheService } = container;
+const { authService, userService } = container;
 
 export const AuthController = new Elysia({
     prefix: '/auth'
@@ -19,15 +16,10 @@ export const AuthController = new Elysia({
 
     const user = await authService.login(email, password);
 
-    const tokenService = new AuthTokenService(jwt);
-    const sessionService = new SessionService(
-        cacheService,
-        tokenService
-    )
-
+    const sessionService = container.session(jwt);
     const { access, refresh } = await sessionService.create(user);
 
-    const cookieService = new AuthCookieService(cookie);
+    const cookieService = container.cookies(cookie);
     cookieService.setAccess(access)
     cookieService.setRefresh(refresh)
 
@@ -52,12 +44,11 @@ export const AuthController = new Elysia({
 
     const user = await userService.getById(Number(payload.sub));
     if ((payload.version ?? 0) !== user.sessionVersion) throw new UnautorizedError();
-    const tokenService = new AuthTokenService(jwt);
-    const sessionService = new SessionService(cacheService, tokenService);
+    const sessionService = container.session(jwt);
 
     const { access, refresh } = await sessionService.refresh(payload.jti, user);
 
-    const cookieService = new AuthCookieService(cookie);
+    const cookieService = container.cookies(cookie);
     cookieService.setAccess(access);
     cookieService.setRefresh(refresh);
 
@@ -79,13 +70,12 @@ export const AuthController = new Elysia({
         }
 
         if (payload && payload?.jti) {
-            const tokenService = new AuthTokenService(jwt);
-            const sessionService = new SessionService(cacheService, tokenService);
+            const sessionService = container.session(jwt);
             await sessionService.revoke(payload.jti);
         }
     }
 
-    const cookieService = new AuthCookieService(cookie);
+    const cookieService = container.cookies(cookie);
     cookieService.clear();
 
     return true;

@@ -3,7 +3,7 @@ import { deriveUser } from '@plugins/deriveUser'
 import { errorSchema } from '@schemas/error'
 import { container } from '../../../../containers'
 import { schema } from '../transaction/schemas'
-import { invalid } from './repository'
+import { invalid } from './entity'
 
 const { favorites } = container
 const id = t.Integer({ minimum: 1, maximum: 2147483647 })

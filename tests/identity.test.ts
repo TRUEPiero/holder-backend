@@ -56,7 +56,7 @@ test('T05.1 register and accept a scoped invitation via Mailpit', async () => {
     await expect(registerService.registerNewUser(data)).rejects.toThrow('INVALID_CONFIRMATION')
     const recipient = await createUser()
     const { id } = await db.project.create({ data: { title: 'Private', ownerId: owner.getId() } })
-    await db.memberRole.upsert({ where: { name: 'viewer' }, create: { name: 'viewer', isDefault: true }, update: {} })
+    await db.memberRole.upsert({ where: { name: 'viewer' }, create: { name: 'viewer', isDefault: true }, update: { isDefault: true } })
     await inviteService.sendInviteToUser(id, recipient.getEmail(), owner)
     const code = await readCode(recipient.getEmail())
     await expect(inviteService.acceptInvite(id, code, owner)).rejects.toThrow('INVALID_CONFIRMATION')

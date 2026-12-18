@@ -1,41 +1,10 @@
-import type { Prisma } from '@prisma/client'
-import { AppError, NotFoundError } from '@common/errors'
-import { Money } from '../cashbox/entities/Money'
-import { normalize } from '../transaction/classification/selection'
+import type { Prisma, PrismaClient } from '@prisma/client'
+import { NotFoundError } from '@common/errors'
+import type { fields, Scope } from './entity'
+import type { PrismaTxClient as Tx } from '@shared-types/index'
 
-export type Scope = { projectId: number, userId: number }
-export type Fields = {
-    title: string
-    amount: string
-    type: 'income' | 'expense'
-    cashboxId: number
-    categoryId?: number | null
-    description?: string | null
-    tagIds?: number[]
-}
-type Tx = Prisma.TransactionClient
-
-export function conflict() {
-    return new AppError('FAVORITE_CONFLICT', 409, 'Refresh favorites before continuing')
-}
-
-export function invalid() {
-    return new AppError('INVALID_FAVORITE', 422, 'Invalid favorite fields')
-}
-
-export function validateKey(key: string) {
-    if (!key || !/^[!-~]{1,128}$/.test(key)) throw new AppError('INVALID_KEY', 422, 'Invalid Idempotency-Key')
-}
-
-export function fields(input: Fields) {
-    const { type, cashboxId, description = null, categoryId = null, tagIds = [] } = input
-    const title = input.title.trim()
-    if (!title || [...title].length > 80 || (description && [...description].length > 500) ||
-        !['income','expense'].includes(type) || typeof input.amount !== 'string' ||
-        !Number.isInteger(cashboxId) || cashboxId <= 0 || cashboxId > 2147483647) throw invalid()
-    normalize({ categoryId, tagIds })
-    return { title, type, cashboxId, amount: new Money(input.amount).get().toFixed(), description, categoryId, tagIds }
-}
+type Data = Omit<ReturnType<typeof fields>, 'tagIds'>
+type CreateKey = Scope & { createKey: string }
 
 export const include = {
     cashbox: { select: { archivedAt: true, title: true } },
@@ -50,28 +19,80 @@ export function card(row: Prisma.FavoriteTransactionGetPayload<{ include: typeof
         tagIds: row.tags.map(t => t.tagId), labels, available: !row.cashbox.archivedAt && !row.category?.archivedAt }
 }
 
-export async function read(tx: Pick<Tx, 'favoriteTransaction'>, scope: Scope, id: number) {
-    const row = await tx.favoriteTransaction.findFirst({ where: { ...scope, id, deletedAt: null }, include })
-    if (!row) throw new NotFoundError('FAVORITE')
-    return card(row)
-}
+export class FavoriteRepository {
+    constructor(private readonly db: PrismaClient) {}
 
-export async function checkLinks(tx: Tx, projectId: number, input: ReturnType<typeof fields>) {
-    const { cashboxId, categoryId, tagIds } = input
-    const box = await tx.cashbox.findFirst({ where: { id: cashboxId, projectId }, select: { archivedAt: true } })
-    if (!box) throw new NotFoundError('CASHBOX')
-    if (box.archivedAt) throw conflict()
-    if (categoryId !== null) {
-        const category = await tx.category.findFirst({ where: { id: categoryId, projectId }, select: { archivedAt: true } })
-        if (!category) throw new NotFoundError('CATEGORY')
-        if (category.archivedAt) throw conflict()
+    list(scope: Scope, afterId: number, limit: number, tx: Tx = this.db) {
+        return tx.favoriteTransaction.findMany({
+            where: { ...scope, deletedAt: null, id: { gt: afterId } }, orderBy: { id: 'asc' }, take: limit + 1, include
+        })
     }
-    if (tagIds.length && await tx.transactionTag.count({ where: { projectId, id: { in: tagIds } } }) !== tagIds.length)
-        throw new NotFoundError('TAG')
-}
 
-export async function insertTags(tx: Tx, projectId: number, favoriteId: number, ids: number[]) {
-    if (ids.length) await tx.favoriteTag.createMany({
-        data: ids.map((tagId, position) => ({ projectId, favoriteId, tagId, position }))
-    })
+    findByKey(tx: Tx, where: CreateKey) {
+        return tx.favoriteTransaction.findFirst({ where, include })
+    }
+
+    insert(tx: Tx, where: CreateKey, data: Data, fingerprint: string) {
+        return tx.favoriteTransaction.createMany({ data: [{ ...where, ...data, fingerprint }], skipDuplicates: true })
+    }
+
+    createdId(tx: Tx, where: CreateKey) {
+        return tx.favoriteTransaction.findFirstOrThrow({ where, select: { id: true } })
+    }
+
+    update(tx: Tx, scope: Scope, id: number, version: number, data: Data) {
+        return tx.favoriteTransaction.updateMany({
+            where: { ...scope, id, version, deletedAt: null }, data: { ...data, version: { increment: 1 } }
+        })
+    }
+
+    clearTags(tx: Tx, pid: number, id: number) {
+        return tx.favoriteTag.deleteMany({ where: { projectId: pid, favoriteId: id } })
+    }
+
+    remove(scope: Scope, id: number, version: number, tx: Tx = this.db) {
+        return tx.favoriteTransaction.updateMany({
+            where: { ...scope, id, version, deletedAt: null }, data: { deletedAt: new Date(), version: { increment: 1 } }
+        })
+    }
+
+    async get(scope: Scope, id: number, tx: Tx = this.db) {
+        const row = await tx.favoriteTransaction.findFirst({ where: { ...scope, id, deletedAt: null }, include })
+        if (!row) throw new NotFoundError('FAVORITE')
+        return card(row)
+    }
+
+    account(tx: Tx, projectId: number, cashboxId: number) {
+        return tx.cashbox.findFirst({ where: { id: cashboxId, projectId }, select: { archivedAt: true } })
+    }
+
+    category(tx: Tx, projectId: number, categoryId: number) {
+        return tx.category.findFirst({ where: { id: categoryId, projectId }, select: { archivedAt: true } })
+    }
+
+    countTags(tx: Tx, projectId: number, tagIds: number[]) {
+        return tx.transactionTag.count({ where: { projectId, id: { in: tagIds } } })
+    }
+
+    async insertTags(tx: Tx, projectId: number, favoriteId: number, ids: number[]) {
+        if (ids.length) await tx.favoriteTag.createMany({
+            data: ids.map((tagId, position) => ({ projectId, favoriteId, tagId, position }))
+        })
+    }
+
+    lock(tx: Tx, scope: Scope, id: number, version: number) {
+        return tx.favoriteTransaction.updateMany({
+            where: { ...scope, id, version, deletedAt: null }, data: { version }
+        })
+    }
+
+    countOwned(tx: Tx, scope: Scope, id: number) {
+        return tx.favoriteTransaction.count({ where: { ...scope, id } })
+    }
+
+    lockCategory(tx: Tx, projectId: number, id: number) {
+        return tx.category.updateMany({
+            where: { projectId, id, archivedAt: null }, data: { archivedAt: null }
+        })
+    }
 }

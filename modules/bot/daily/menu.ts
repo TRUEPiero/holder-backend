@@ -1,8 +1,7 @@
 import { Composer, InlineKeyboard } from 'grammy'
-import db from '@common/prisma'
 import { container } from '../../containers'
 import type { BotContext, SessionData } from '../core/context'
-import { calendar, validSchedule } from './calendar'
+import { validSchedule } from './calendar'
 
 type Draft = NonNullable<SessionData['daily']>
 export const daily = new Composer<BotContext>()
@@ -38,7 +37,7 @@ async function screen(ctx: BotContext, draft: Draft, enabled: boolean) {
 async function open(ctx: BotContext, projectId: number) {
     if (!await allowed(ctx, projectId)) return ctx.answerCallbackQuery(ctx.t('daily-error'))
     const userId = ctx.session.user_id
-    const sub = await db.dailySubscription.findUnique({ where: { userId_projectId: { userId, projectId } } })
+    const sub = await container.subscriptions.get(userId, projectId)
     const draft = {
         projectId, time: sub?.localTime ?? '08:00', zone: sub?.zone ?? 'UTC',
         revision: sub?.revision ?? 0, nonce: crypto.randomUUID(), editing: false
@@ -46,28 +45,6 @@ async function open(ctx: BotContext, projectId: number) {
     ctx.session.daily = draft
     await screen(ctx, draft, !!sub?.enabled)
     await ctx.answerCallbackQuery()
-}
-
-async function disable(userId: number, projectId: number, revision: number) {
-    const result = await db.dailySubscription.updateMany({
-        where: { userId, projectId, revision, enabled: true },
-        data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }
-    })
-    return result.count === 1
-}
-
-async function save(ctx: BotContext, draft: Draft) {
-    const { projectId, revision, time: localTime, zone } = draft
-    const userId = ctx.session.user_id
-    const recipient = String(ctx.from?.id)
-    const data = { enabled: true, recipient, localTime, zone, nextRunAt: calendar(zone).next(new Date(), localTime) }
-    const result = revision
-        ? await db.dailySubscription.updateMany({
-            where: { userId, projectId, revision, user: { telegramId: recipient } },
-            data: { ...data, revision: { increment: 1 } }
-        })
-        : await db.dailySubscription.createMany({ data: [{ userId, projectId, ...data }], skipDuplicates: true })
-    return result.count === 1
 }
 
 async function handle(ctx: BotContext, value: string) {
@@ -86,7 +63,7 @@ async function handle(ctx: BotContext, value: string) {
         return ctx.answerCallbackQuery()
     }
     if (action === 'off') {
-        const changed = await disable(ctx.session.user_id, projectId, revision)
+        const changed = await container.subscriptions.disable(ctx.session.user_id, projectId, revision)
         delete ctx.session.daily
         await ctx.editMessageText(ctx.t(changed ? 'daily-disabled' : 'daily-error'))
         return ctx.answerCallbackQuery()
@@ -96,7 +73,7 @@ async function handle(ctx: BotContext, value: string) {
         const editing = { ...draft, editing: true, nonce: crypto.randomUUID() }
         await promptTime(ctx, editing)
         ctx.session.daily = editing
-    } else if (action === 'save' && await save(ctx, draft)) {
+    } else if (action === 'save' && await container.subscriptions.save(ctx.session.user_id, String(ctx.from?.id), draft)) {
         draft.revision++
         draft.preview = false
         draft.nonce = crypto.randomUUID()
@@ -118,10 +95,7 @@ daily.command('daily_off', async ctx => {
     const projectId = Number(ctx.match)
     if (!Number.isSafeInteger(projectId) || projectId < 1 || projectId > 2147483647)
         return ctx.reply(ctx.t('daily-stop-help'))
-    await db.dailySubscription.updateMany({
-        where: { userId: ctx.session.user_id, projectId, enabled: true },
-        data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }
-    })
+    await container.subscriptions.disable(ctx.session.user_id, projectId)
     delete ctx.session.daily
     await ctx.reply(ctx.t('daily-disabled'))
 })

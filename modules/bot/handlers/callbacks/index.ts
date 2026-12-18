@@ -1,6 +1,6 @@
 import { Composer } from "grammy";
 import { BotContext } from "../../core/context";
-import { HistoryService } from "../../services/history";
+import { historyFor } from '../../../containers/telegram'
 import { render } from "../../lib/render";
 import { EntityType, Step } from "../../types";
 
@@ -78,7 +78,7 @@ composer.callbackQuery(/^member_invite$/, async(ctx) => {
 })
 
 composer.callbackQuery(/^back$/, async(ctx) => {
-    const history = new HistoryService(ctx);
+    const history = historyFor(ctx);
     let backstep: any = history.getPreviosStep();
 
     try{

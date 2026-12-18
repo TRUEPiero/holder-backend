@@ -1,13 +1,13 @@
 import { BotContext } from "../core/context";
 import { MenuKeyboard } from "../keyboards/menu";
-import { HistoryService } from "../services/history";
+import { historyFor } from '../../containers/telegram'
 import { Step } from "../types";
 import { EntityControllerFactory } from "./entity-factory";
 import { replyOrEdit } from "./send-method";
 
 export async function render(ctx: BotContext, step: Step, isCommand = false) {
     const entity = step?.entity;
-    const history = new HistoryService(ctx);
+    const history = historyFor(ctx);
 
     if(!entity) {
         history.setStartStep();

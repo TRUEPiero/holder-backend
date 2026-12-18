@@ -125,6 +125,33 @@ test('T13 comments on both legs, invalid type rejected before debit', async () =
     expect(await (await request(path + '/')).json()).toMatchObject({ data: [{ description }, { description }] })
 })
 
+test('event write failure rolls back the payment and releases its replay key', async () => {
+    const { LedgerRepository } = await import('../modules/project/src/modules/transaction/repositories/ledger')
+    const { spyOn } = await import('bun:test')
+    const { id, a, balance, path } = await fixture()
+    const key = crypto.randomUUID()
+    const send = () => request(path + '/external', { type: 'income', amount: 5 }, key)
+    const failure = spyOn(LedgerRepository.prototype, 'enqueue').mockImplementationOnce(() => {
+        throw new Error('event unavailable')
+    })
+    try {
+        expect((await send()).status).toBe(500)
+        expect(failure).toHaveBeenCalledTimes(1)
+    } finally {
+        failure.mockRestore()
+    }
+    expect(await balance()).toBe('0')
+    expect(await db.transaction.count({ where: { cashboxId: a.id } })).toBe(0)
+    expect(await db.ledgerRequest.count({ where: { authorId: owner.id, key } })).toBe(0)
+    expect(await db.balanceEvent.count({ where: { projectId: id } })).toBe(0)
+
+    expect((await send()).status).toBe(200)
+    expect((await send()).status).toBe(200)
+    expect(await balance()).toBe('5')
+    expect(await db.transaction.count({ where: { cashboxId: a.id } })).toBe(1)
+    expect(await db.balanceEvent.count({ where: { projectId: id } })).toBe(1)
+})
+
 test('T14 outage after commit retries delivery only and rollback leaves no event', async () => {
     const { processBalance } = await import('../modules/events/src/balance')
     const { id, a, balance, path } = await fixture()
@@ -285,7 +312,7 @@ test('B01/B11 budget write and read contracts, including empty and history', asy
     }
     const report = await import('../modules/project/src/modules/transaction/repositories/report')
     const { spyOn } = await import('bun:test')
-    const spending = spyOn(report, 'spending')
+    const spending = spyOn(report.ReportRepository.prototype, 'spending')
     try {
         const direct = await container.budgetService.getActive(a.id, user, id)
         expect(spending).toHaveBeenCalledTimes(1)
@@ -428,7 +455,7 @@ test('B14 concurrent expense, repeated reads and failed aggregation', async () =
     const baseline = await counts()
     const report = await import('../modules/project/src/modules/transaction/repositories/report')
     const { spyOn } = await import('bun:test')
-    const spy = spyOn(report, 'spending').mockRejectedValueOnce(new Error('private database details'))
+    const spy = spyOn(report.ReportRepository.prototype, 'spending').mockRejectedValueOnce(new Error('private database details'))
     const log = spyOn(console, 'error').mockImplementation(() => {})
     try {
         const failed = await request(path)

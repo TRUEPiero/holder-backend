@@ -1,10 +1,9 @@
 import { cron } from 'bun'
 import { container } from '../../containers'
-import { HandlersRegister } from './register'
 import { runPeriod, retryDue } from './jobs'
 import { positiveInt } from '@common/limits'
 
-const handlers = new HandlersRegister()
+const handlers = container.handlers
 const jobs = new Map<string, { schedule: string, stop: () => void }>()
 const report = () => console.error('[cron] schedule or database unavailable')
 

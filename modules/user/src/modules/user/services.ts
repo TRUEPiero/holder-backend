@@ -1,5 +1,5 @@
 import { AppError, AccessDeniedError } from '@common/errors'
-import db from '@common/prisma'
+import type { IdentityRepository } from './repositories/identity'
 import { Confirmations } from '../../common/services/confirmation'
 import { MailService } from '../../lib/mail'
 import { AlreadyExistError, NotCreatedError, NotFoundError, NotUpdatedError } from "@common/errors";
@@ -17,7 +17,8 @@ type TelegramFilter = {
 
 export class UserService implements SettingsOwner {
     
-    constructor(private repo: UserRepository, private codes: Confirmations, private mail: MailService) {}
+    constructor(private repo: UserRepository, private codes: Confirmations, private mail: MailService,
+        private readonly identity: IdentityRepository) {}
 
     public async getById(id: number, actor?: UserEntity) {
         if (actor && id !== actor.getId()) throw new AccessDeniedError()
@@ -96,15 +97,9 @@ export class UserService implements SettingsOwner {
         if (!match || !telegramId) throw new AppError('INVALID_CONFIRMATION', 422)
         const id = Number(match[1])
         await this.codes.consume({ purpose: 'telegram', address: 'tg:' + id }, match[2], async (tx, sessionVersion) => {
-            const changed = await tx.user.updateMany({
-                where: { id, sessionVersion },
-                data: { telegramId, telegram: username ?? null }
-            })
+            const changed = await this.identity.bind(tx, id, sessionVersion, telegramId, username)
             if (!changed.count) throw new AppError('INVALID_CONFIRMATION', 422)
-            await tx.dailySubscription.updateMany({
-                where: { userId: id, recipient: { not: telegramId }, enabled: true },
-                data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }
-            })
+            await this.identity.disablePreviousRecipient(tx, id, telegramId)
         })
         return this.getById(id)
     }
@@ -119,15 +114,9 @@ export class UserService implements SettingsOwner {
     async checkResetPassword(email: string, code: string, password: string) {
         return this.codes.consume({ purpose: 'reset', address: email }, code, async (tx, sessionVersion) => {
             const hash = await hashPassword(password)
-            const changed = await tx.user.updateMany({
-                where: { email, sessionVersion },
-                data: { password: hash, sessionVersion: { increment: 1 }, telegramId: null, telegram: null }
-            })
+            const changed = await this.identity.reset(tx, email, sessionVersion, hash)
             if (!changed.count) throw new NotFoundError('VERIFY')
-            await tx.dailySubscription.updateMany({
-                where: { user: { email }, enabled: true },
-                data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }
-            })
+            await this.identity.disableSubscriptions(tx, email)
             return true
         })
     }

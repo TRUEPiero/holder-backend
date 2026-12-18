@@ -1,5 +1,5 @@
 import { classification, classificationInclude } from '../classification/selection'
-import db from '@common/prisma'
+import type { PrismaClient, Prisma as Client } from '@prisma/client'
 import { positiveInt } from '@common/limits'
 import { InvalidFieldError } from '@common/errors'
 import { TransactionEntity } from '../entities/Transaction'
@@ -19,27 +19,31 @@ function decode(cursor: string, scope: string) {
     throw new InvalidFieldError('cursor')
 }
 
-export async function history(projectId: number, cashboxId: number, query: Query) {
-    const { start, end, tag, cursor } = query
-    const scope = JSON.stringify([projectId, cashboxId, start, end, tag])
-    const paged = query.paged || query.limit !== undefined || cursor !== undefined
-    const limit = query.limit ?? size
-    if (!Number.isInteger(limit) || limit < 1 || limit > max) throw new InvalidFieldError('limit')
-    const rows = await db.transaction.findMany({
-        where: {
-            cashboxId, cashbox: { projectId }, tagId: tag,
-            createdAt: { gte: start, lte: end },
-            ...(cursor !== undefined ? decode(cursor, scope) : {})
-        },
-        include: classificationInclude,
-        ...(paged ? { orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }], take: limit + 1 } : {})
-    })
-    const more = paged && rows.length > limit
-    if (more) rows.pop()
-    const last = rows.at(-1)
-    const nextCursor = more && last
-        ? Buffer.from(JSON.stringify([scope, last.createdAt, last.id])).toString('base64url') : null
-    return { data: rows.map(row => ({
-        ...new TransactionEntity(row).response(), classification: classification(row, projectId)
-    })), ...(paged ? { nextCursor } : {}) }
+export class HistoryRepository {
+    constructor(private readonly db: PrismaClient) {}
+
+    async history(projectId: number, cashboxId: number, query: Query, tx: Client.TransactionClient = this.db) {
+        const { start, end, tag, cursor } = query
+        const scope = JSON.stringify([projectId, cashboxId, start, end, tag])
+        const paged = query.paged || query.limit !== undefined || cursor !== undefined
+        const limit = query.limit ?? size
+        if (!Number.isInteger(limit) || limit < 1 || limit > max) throw new InvalidFieldError('limit')
+        const rows = await tx.transaction.findMany({
+            where: {
+                cashboxId, cashbox: { projectId }, tagId: tag,
+                createdAt: { gte: start, lte: end },
+                ...(cursor !== undefined ? decode(cursor, scope) : {})
+            },
+            include: classificationInclude,
+            ...(paged ? { orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }], take: limit + 1 } : {})
+        })
+        const more = paged && rows.length > limit
+        if (more) rows.pop()
+        const last = rows.at(-1)
+        const nextCursor = more && last
+            ? Buffer.from(JSON.stringify([scope, last.createdAt, last.id])).toString('base64url') : null
+        return { data: rows.map(row => ({
+            ...new TransactionEntity(row).response(), classification: classification(row, projectId)
+        })), ...(paged ? { nextCursor } : {}) }
+    }
 }

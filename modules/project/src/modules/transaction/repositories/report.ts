@@ -1,4 +1,4 @@
-import db from '@common/prisma'
+import type { PrismaClient, Prisma as Client } from '@prisma/client'
 import { Prisma, type TransactionType } from '@prisma/client'
 import type { Query } from '../types'
 
@@ -30,24 +30,28 @@ function external(projectId: number, cashboxId: number, period: Query) {
     `
 }
 
-export async function grouped(projectId: number, cashboxId: number, period: Query) {
-    const rows = await db.$queryRaw<Group[]>`
-        WITH entries AS (${external(projectId, cashboxId, period)})
-        SELECT e.kind AS type, g.id, coalesce(g.title,'other') AS title, trim_scale(sum(e.amount))::text AS amount,
-            json_agg(json_build_object('id',e.id,'tagId',e.tag_id,'description',e.description,
-                'amount', trim_scale(e.amount)::text) ORDER BY e."createdAt",e.id) AS transactions
-        FROM entries e LEFT JOIN transaction_tag g ON g.id=e.tag_id AND g."projectId"=${projectId}
-        GROUP BY e.kind,g.id ORDER BY g.id`
-    const result: Record<TransactionType, Omit<Group, 'type'|'id'>[] > = { income: [], expense: [] }
-    for (const { type, id, ...group } of rows) result[type].push({ ...group, ...(id === null ? {} : {id}) })
-    return result
-}
+export class ReportRepository {
+    constructor(private readonly db: PrismaClient) {}
 
-export async function spending(projectId: number, cashboxId: number, start: Date, end: Date, amount: Prisma.Decimal) {
-    const [row] = await db.$queryRaw<{spent: string, remaining: string}[]>`
-        WITH entries AS (${external(projectId, cashboxId, { start, end })})
-        SELECT trim_scale(coalesce(sum(amount),0))::text AS spent,
-               trim_scale(${amount}::numeric-coalesce(sum(amount),0))::text AS remaining
-        FROM entries WHERE kind='expense'`
-    return row
+    async grouped(projectId: number, cashboxId: number, period: Query, tx: Client.TransactionClient = this.db) {
+        const rows = await tx.$queryRaw<Group[]>`
+            WITH entries AS (${external(projectId, cashboxId, period)})
+            SELECT e.kind AS type, g.id, coalesce(g.title,'other') AS title, trim_scale(sum(e.amount))::text AS amount,
+                json_agg(json_build_object('id',e.id,'tagId',e.tag_id,'description',e.description,
+                    'amount', trim_scale(e.amount)::text) ORDER BY e."createdAt",e.id) AS transactions
+            FROM entries e LEFT JOIN transaction_tag g ON g.id=e.tag_id AND g."projectId"=${projectId}
+            GROUP BY e.kind,g.id ORDER BY g.id`
+        const result: Record<TransactionType, Omit<Group, 'type'|'id'>[] > = { income: [], expense: [] }
+        for (const { type, id, ...group } of rows) result[type].push({ ...group, ...(id === null ? {} : {id}) })
+        return result
+    }
+
+    async spending(projectId: number, cashboxId: number, start: Date, end: Date, amount: Prisma.Decimal, tx: Client.TransactionClient = this.db) {
+        const [row] = await tx.$queryRaw<{spent: string, remaining: string}[]>`
+            WITH entries AS (${external(projectId, cashboxId, { start, end })})
+            SELECT trim_scale(coalesce(sum(amount),0))::text AS spent,
+                   trim_scale(${amount}::numeric-coalesce(sum(amount),0))::text AS remaining
+            FROM entries WHERE kind='expense'`
+        return row
+    }
 }

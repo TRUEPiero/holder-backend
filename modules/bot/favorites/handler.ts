@@ -1,7 +1,7 @@
 import { Composer } from 'grammy'
 import { AppError } from '@common/errors'
 import { container } from '../../containers'
-import { conflict, invalid } from '../../project/src/modules/favorites/repository'
+import { conflict, invalid } from '../../project/src/modules/favorites/entity'
 import { render } from '../lib/render'
 import type { BotContext } from '../core/context'
 import { actor, pageSize } from '../quick-entry/access'

@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
-import db from '@common/prisma'
+import type { Transactions } from '../../../../../src/repositories/transactions'
+import type { ConfirmationRepository } from '../repositories/confirmation'
 import { AppError } from '@common/errors'
 
 type Tx = Prisma.TransactionClient
@@ -39,37 +40,35 @@ function reject() {
     return new AppError('INVALID_CONFIRMATION', 422, 'Invalid or expired confirmation')
 }
 
-async function lock(tx: Tx, id: string) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`
-}
-
-async function limit(tx: Tx, bucket: string, max: number, delay = 0) {
-    await lock(tx, bucket)
-    const now = Date.now()
-    const previous = await tx.confirmationLimit.findUnique({ where: { bucket } })
-    const recent = (previous?.sent ?? []).filter(date => date.getTime() > now - 3600000)
-    if (recent.length >= max || (delay && recent.some(date => date.getTime() > now - delay * 1000)))
-        throw new AppError('RATE_LIMIT', 429, 'Try again later')
-    const sent = [...recent, new Date(now)]
-    await tx.confirmationLimit.upsert({ where: { bucket }, create: { bucket, sent }, update: { sent } })
-}
-
 export class Confirmations {
+    constructor(private readonly repo: ConfirmationRepository, private readonly transactions: Transactions) {}
+
+    private async limit(tx: Tx, bucket: string, max: number, delay = 0) {
+        await this.repo.lock(tx, bucket)
+        const now = Date.now()
+        const previous = await this.repo.rate(tx, bucket)
+        const recent = (previous?.sent ?? []).filter(date => date.getTime() > now - 3600000)
+        if (recent.length >= max || (delay && recent.some(date => date.getTime() > now - delay * 1000)))
+            throw new AppError('RATE_LIMIT', 429, 'Try again later')
+        const sent = [...recent, new Date(now)]
+        await this.repo.saveRate(tx, bucket, sent)
+    }
+
     async issue(target: Target, source: string, deliver: (secret: string) => Promise<void>, version = 0) {
         const id = key(target)
         const code = target.purpose === 'telegram' ? randomBytes(32).toString('base64url') : randomInt(100000, 1000000).toString()
         const hash = digest(id, code)
-        await db.$transaction(async tx => {
-            await limit(tx, digest('source', source), sourceLimit)
-            await limit(tx, digest('address', target.address.toLowerCase()), hourly, cooldown)
-            await lock(tx, id)
+        await this.transactions.run(async tx => {
+            await this.limit(tx, digest('source', source), sourceLimit)
+            await this.limit(tx, digest('address', target.address.toLowerCase()), hourly, cooldown)
+            await this.repo.lock(tx, id)
             const values = { hash, version, attempts: 0, expires: new Date(Date.now() + ttl[target.purpose] * 1000) }
-            await tx.confirmation.upsert({ where: { id }, create: { id, ...values }, update: values })
+            await this.repo.save(tx, id, values)
         })
         try {
             await deliver(code)
         } catch {
-            await db.confirmation.deleteMany({ where: { id, hash } })
+            await this.repo.discard(id, hash)
             throw new AppError('DELIVERY_FAILED', 503, 'Delivery unavailable')
         }
         return true
@@ -77,16 +76,16 @@ export class Confirmations {
 
     async consume<T>(target: Target, code: string, action: (tx: Tx, version: number) => Promise<T>) {
         const id = key(target)
-        const result = await db.$transaction(async tx => {
-            await lock(tx, id)
-            const record = await tx.confirmation.findUnique({ where: { id } })
+        const result = await this.transactions.run(async tx => {
+            await this.repo.lock(tx, id)
+            const record = await this.repo.get(tx, id)
             if (!record || record.expires.getTime() <= Date.now() || record.attempts >= attempts) return null
             if (!timingSafeEqual(Buffer.from(record.hash), Buffer.from(digest(id, code)))) {
                 // Commit the failed attempt before returning the error to the caller.
-                await tx.confirmation.update({ where: { id }, data: { attempts: { increment: 1 } } })
+                await this.repo.failedAttempt(tx, id)
                 return null
             }
-            await tx.confirmation.delete({ where: { id } })
+            await this.repo.remove(tx, id)
             return { value: await action(tx, record.version) }
         })
         if (!result) throw reject()
@@ -98,7 +97,7 @@ export class Confirmations {
             const id = key({ purpose: 'signup', address: email })
             const verifyToken = crypto.randomUUID()
             const data = { hash: digest(id, verifyToken), expires: new Date(Date.now() + ttl.signup * 1000), attempts: 0 }
-            await tx.confirmation.upsert({ where: { id }, create: { id, ...data }, update: data })
+            await this.repo.save(tx, id, data)
             return { email, verifyToken }
         })
     }

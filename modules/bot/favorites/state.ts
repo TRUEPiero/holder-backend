@@ -1,6 +1,6 @@
 import { InlineKeyboard } from 'grammy'
 import type { BotContext } from '../core/context'
-import type { Fields } from '../../project/src/modules/favorites/repository'
+import type { Fields } from '../../project/src/modules/favorites/entity'
 import { replyOrEdit } from '../lib/send-method'
 
 export type Field = keyof Fields

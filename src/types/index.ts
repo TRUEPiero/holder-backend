@@ -1,9 +1,9 @@
-import db from "@common/prisma";
+import type db from "@common/prisma";
 import { Decimal } from "@prisma/client/runtime/client";
 import { Entity } from "../../modules/project/src/interfaces/Entity";
 import { SettingTarget } from "@prisma/client";
 
-type PrismaModelName = keyof typeof db;
+type PrismaModelName = keyof PrismaTxClient;
 type PrismaTxClient = Omit<typeof db, "$connect" | "$disconnect" | "$on" | "$transaction" | "$extends">;
 
 type DecimalType = Decimal;

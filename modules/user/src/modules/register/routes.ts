@@ -2,11 +2,8 @@ import { Elysia } from 'elysia';
 import { jwtPlugin } from '@plugins/jwt';
 import { schema } from './schemas';
 import { container } from '../../../../containers';
-import { AuthTokenService } from '../../common/services/token';
-import { AuthCookieService } from '../../common/services/cookie';
-import { SessionService } from '../../common/services/session';
 
-const {registerService, cacheService} = container;
+const { registerService } = container;
 
 export const RegisterController = new Elysia({
     prefix: '/register'
@@ -18,15 +15,10 @@ export const RegisterController = new Elysia({
     
     const user = await registerService.registerNewUser(body)
 
-    const tokenService = new AuthTokenService(jwt);
-    const sessionService = new SessionService(
-        cacheService,
-        tokenService
-    )
-
-    const {access, refresh} = await sessionService.create(user);
+    const sessionService = container.session(jwt);
+    const { access, refresh } = await sessionService.create(user);
     
-    const cookieService = new AuthCookieService(cookie);
+    const cookieService = container.cookies(cookie);
     cookieService.setAccess(access);
     cookieService.setRefresh(refresh);
 

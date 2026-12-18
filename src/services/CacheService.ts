@@ -1,7 +1,7 @@
-import { getRedis } from '../common/redis';
+import type { RedisClientType } from 'redis';
 
 export class CacheService {
-    private redis = getRedis();
+    constructor(private readonly redis: RedisClientType) {}
 
     async get<T>(key: string): Promise<T | null> {
         const data = await this.redis.get(key);
