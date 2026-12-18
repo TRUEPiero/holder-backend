@@ -234,6 +234,36 @@ test('T15 both accounts are monitored after transfer and reversal without an act
 })
 
 
+test('BF02 BF05 each leg links to its own compensation across history pages', async () => {
+    const { id, a, b, path } = await fixture()
+    const payments = container.transferService
+    const income = await payments.transferWithExternal(id, a.id, { type: 'income', amount: '25' }, user)
+    const saved = await db.transaction.findUniqueOrThrow({ where: { id: income.id } })
+    for (const suffix of ['/', '/?paged=true']) {
+        expect(await (await request(path + suffix)).json()).toMatchObject({ data: [{
+            id: income.id, createdAt: saved.createdAt.toISOString(), cancellationStatus: 'active',
+            originalId: null, compensationId: null
+        }] })
+    }
+    const legs = await payments.transferMoneyBetweenCashbox(id, a.id, { to: b.id, amount: '10' }, user)
+    const reversed = await payments.cancelTransaction(legs[0].id, user, legs[0].cashboxId, id)
+    const [refund] = await payments.cancelTransaction(income.id, user, a.id, id)
+    for (const original of [...legs, income]) {
+        const inverse = original.id === income.id ? refund : reversed.find(r => r.cashboxId === original.cashboxId)
+        if (!inverse) throw Error('Missing compensation')
+        const url = '/project/' + id + '/cashbox/' + original.cashboxId + '/transaction/?paged=true'
+        const history = await (await request(url)).json()
+        expect(history).toMatchObject({ data: expect.arrayContaining([
+            expect.objectContaining({ id: original.id, cancellationStatus: 'cancelled', compensationId: inverse.id, originalId: null }),
+            expect.objectContaining({ id: inverse.id, cancellationStatus: 'compensation', originalId: original.id, compensationId: null })
+        ]) })
+    }
+    const foreign = await fixture()
+    const mismatch = await request('/project/' + foreign.id + '/cashbox/' + a.id + '/transaction/')
+    expect(mismatch.status).toBe(200)
+    expect(await mismatch.json()).toEqual({ data: [] })
+})
+
 test('T16.1/2 scoped history cursor and legacy envelope', async () => {
     const { path, a } = await fixture()
     await db.transaction.createMany({data: Array.from({length: 51}, () => ({

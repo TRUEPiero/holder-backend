@@ -19,6 +19,25 @@ function decode(cursor: string, scope: string) {
     throw new InvalidFieldError('cursor')
 }
 
+const linkedLeg = { select: { id: true, cashboxId: true } } as const
+const historyInclude = {
+    ...classificationInclude,
+    transferExpense: { select: { cancelExpense: linkedLeg } },
+    transferIncome: { select: { cancelIncome: linkedLeg } },
+    cancelTransferExpense: { select: { expense: linkedLeg } },
+    cancelTransferIncome: { select: { income: linkedLeg } }
+} satisfies Client.TransactionInclude
+
+function cancellation(row: Client.TransactionGetPayload<{ include: typeof historyInclude }>) {
+    // The relation names refer to the original leg, even when its reversal has the opposite type.
+    const original = row.cancelTransferExpense?.expense ?? row.cancelTransferIncome?.income
+    const compensation = row.transferExpense?.cancelExpense ?? row.transferIncome?.cancelIncome
+    const originalId = original?.cashboxId === row.cashboxId ? original.id : null
+    const compensationId = compensation?.cashboxId === row.cashboxId ? compensation.id : null
+    const cancellationStatus = originalId ? 'compensation' : compensationId ? 'cancelled' : 'active'
+    return { cancellationStatus, originalId, compensationId } as const
+}
+
 export class HistoryRepository {
     constructor(private readonly db: PrismaClient) {}
 
@@ -34,7 +53,7 @@ export class HistoryRepository {
                 createdAt: { gte: start, lte: end },
                 ...(cursor !== undefined ? decode(cursor, scope) : {})
             },
-            include: classificationInclude,
+            include: historyInclude,
             ...(paged ? { orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }], take: limit + 1 } : {})
         })
         const more = paged && rows.length > limit
@@ -43,7 +62,7 @@ export class HistoryRepository {
         const nextCursor = more && last
             ? Buffer.from(JSON.stringify([scope, last.createdAt, last.id])).toString('base64url') : null
         return { data: rows.map(row => ({
-            ...new TransactionEntity(row).response(), classification: classification(row, projectId)
+            ...new TransactionEntity(row).response(), ...cancellation(row), classification: classification(row, projectId)
         })), ...(paged ? { nextCursor } : {}) }
     }
 }

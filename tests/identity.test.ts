@@ -81,14 +81,97 @@ const { Elysia } = await import('elysia')
 const { errorHandler } = await import('../src/plugins/errorHandler')
 const { app: users } = await import('../modules/user/src/app')
 const { app: projects } = await import('../modules/project/src/app')
-const api = new Elysia().onError(errorHandler).use(users).use(projects)
-function request(path: string, body?: object, cookie = '') {
+const { swaggerPlugin } = await import('../src/plugins/swagger')
+const api = new Elysia().onError(errorHandler).use(swaggerPlugin).use(users).use(projects)
+test('frontend API contracts are published in Swagger', async () => {
+    const docs = await request('/swagger/json')
+    const paths = field(await docs.json(), 'paths')
+    expect(field(paths, '/user/telegram')).toHaveProperty('delete')
+    expect(field(paths, '/user/telegram')).toHaveProperty('get')
+    expect(field(paths, '/project/{pid}/membership/roles')).toHaveProperty('get')
+    expect(JSON.stringify(paths)).toContain('cancellationStatus')
+})
+function request(path: string, body?: object, cookie = '', method = body ? 'POST' : 'GET') {
     return api.handle(new Request('http://localhost' + path, {
-        method: body ? 'POST' : 'GET',
+        method,
         headers: { 'content-type': 'application/json', cookie },
         body: JSON.stringify(body)
     }))
 }
+test('BF10 authenticated status, confirmation, revocation and subscription cleanup', async () => {
+    const email = address()
+    const password = 'example-password'
+    const recipient = '7' + Date.now()
+    const user = await db.user.create({ data: {
+        email, name: 'Owner', password: await Bun.password.hash(password), telegramId: recipient, telegram: 'u' + recipient
+    } })
+    const session = cookies(await request('/auth/login', { email, password }))
+    const path = '/user/telegram'
+    const status = () => request(path, undefined, session)
+    const unlink = () => request(path, { confirm: true }, session, 'DELETE')
+    expect((await request(path)).status).toBe(401)
+    expect((await request(path, { confirm: true }, '', 'DELETE')).status).toBe(401)
+    expect((await request(path, { confirm: false }, session, 'DELETE')).status).toBe(422)
+    const response = await status()
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toEqual({ data: { linked: true, botUsername: null } })
+    const pending = token(await (await request(path + '/link', { confirmReplacement: true }, session)).json())
+    const userId = user.id
+    const { id: projectId } = await db.project.create({ data: { title: 'Private', ownerId: userId } })
+    const { id: cashboxId } = await db.cashbox.create({ data: { projectId, title: 'Main' } })
+    const budget = await db.cashboxBudget.create({ data: {
+        cashboxId, amount: '100', startDate: new Date('2020-01-01'), endDate: new Date('2099-12-31')
+    } })
+    const actor = await container.userService.getById(userId)
+    await db.dailySubscription.create({ data: { projectId, userId, recipient, enabled: true, nextRunAt: new Date() } })
+    await container.budgetNotifications.set({ projectId, kind: 'cashbox', budgetId: budget.id },actor,0,[80])
+    const series = await container.recurring.create(projectId,actor,{
+        kind: 'cashbox', sourceBudgetId: budget.id, frequency: 'month', mode: 'calendar'
+    }, 'link-test')
+    await container.recurring.consent(projectId,actor,series.id,true,0)
+    for (const result of await Promise.all([unlink(),unlink()])) {
+        expect(result.status).toBe(200)
+        expect(await result.json()).toEqual({ data: { linked: false } })
+    }
+    expect(await (await status()).json()).toEqual({ data: { linked: false, botUsername: null } })
+    await expect(container.userService.bindTelegram(pending,recipient)).rejects.toThrow('INVALID_CONFIRMATION')
+    expect(await db.user.findUniqueOrThrow({ where: { id: userId }, select: { telegram: true, telegramId: true } }))
+        .toEqual({ telegram: null, telegramId: null })
+    expect(await db.dailySubscription.findFirstOrThrow({ where: { userId } }))
+        .toMatchObject({ enabled: false, nextRunAt: null, revision: 2 })
+    expect(await db.budgetSubscription.findFirstOrThrow({ where: { userId } })).toMatchObject({ enabled: false, version: 2 })
+    expect(await db.budgetConsent.findFirstOrThrow({ where: { userId } })).toMatchObject({ enabled: false, version: 2 })
+})
+
+test('BF09 role options match assignment and exclude owner', async () => {
+    const password = 'example-password'
+    const account = async () => {
+        const email = address()
+        const { id } = await db.user.create({ data: { email, name: 'User', password: await Bun.password.hash(password) } })
+        return { id, session: cookies(await request('/auth/login', { email, password })) }
+    }
+    const admin = await account()
+    const reader = await account()
+    const { id: projectId } = await db.project.create({ data: { title: 'Roles', ownerId: admin.id } })
+    const owner = await db.memberRole.upsert({ where: { name: 'owner' }, create: { name: 'owner' }, update: {} })
+    const role = await db.memberRole.create({ data: { name: crypto.randomUUID() } })
+    const next = await db.memberRole.create({ data: { name: crypto.randomUUID() } })
+    const link = await db.projectMember.create({ data: { projectId, userId: reader.id, roleId: role.id } })
+    const base = '/project/' + projectId + '/membership/'
+    expect((await request(base + 'roles')).status).toBe(401)
+    expect((await request(base + 'roles', undefined, reader.session)).status).toBe(403)
+    const response = await request(base + 'roles', undefined, admin.session)
+    expect(response.status).toBe(200)
+    const roles = field(await response.json(), 'data')
+    if (!Array.isArray(roles)) throw Error('Missing roles')
+    expect(roles).toContainEqual({ id: next.id, name: next.name, isDefault: false })
+    expect(roles.some(row => row.name === 'owner')).toBe(false)
+    const assign = (roleId: number) => request(base + link.id + '/role', { roleId }, admin.session, 'PATCH')
+    expect((await assign(owner.id)).status).toBe(404)
+    expect((await assign(next.id)).status).toBe(200)
+    expect((await db.projectMember.findUniqueOrThrow({ where: { id: link.id } })).roleId).toBe(next.id)
+})
+
 function cookies(response: Response) {
     return response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
 }
@@ -194,11 +277,15 @@ test('2.6 HTTP registration, invite, simulated Telegram and password recovery', 
         }
     })
     const bot = createBot('123:test', { apiRoot: mock.url.origin })
+    const { BotService } = await import('../modules/bot/services/bot.service')
+    const adapter = new BotService(bot)
+    expect(adapter.username()).toBeNull()
     bot.botInfo = {
         id: 123, is_bot: true, first_name: 'Holder', username: 'holder_test_bot',
         can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false,
         can_connect_to_business: false, has_main_web_app: false
     }
+    expect(adapter.username()).toBe('holder_test_bot')
     stopMock = () => mock.stop(true)
     const email = address()
     expect((await request('/register/send', { email })).status).toBe(200)

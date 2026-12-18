@@ -92,6 +92,16 @@ export class Confirmations {
         return result.value
     }
 
+    async revokeTelegram(userId: number, unlink: (tx: Tx) => Promise<void>) {
+        const id = key({ purpose: 'telegram', address: 'tg:' + userId })
+        await this.transactions.run(async tx => {
+            // Serialize unlink with both redemption and replacement of a pending link.
+            await this.repo.lock(tx, id)
+            if (await this.repo.get(tx, id)) await this.repo.remove(tx, id)
+            await unlink(tx)
+        })
+    }
+
     async verifyRegistration(email: string, code: string) {
         return this.consume({ purpose: 'register', address: email }, code, async tx => {
             const id = key({ purpose: 'signup', address: email })

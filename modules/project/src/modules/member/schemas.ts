@@ -2,7 +2,17 @@ import { errorSchema } from "@schemas/error";
 import {t} from 'elysia';
 import { ResponseObject, ResponseObjects } from "./types";
 
+const id = t.Integer({ minimum: 1, maximum: 2147483647 })
+
 export const schema = {
+    roles: {
+        params: t.Object({ pid: id }),
+        response: {
+            200: t.Object({ data: t.Array(t.Object({ id, name: t.String(), isDefault: t.Boolean() })) }),
+            ...errorSchema
+        },
+        detail: { tags: ['Участники'], description: 'Доступные для назначения роли проекта' }
+    },
     getByProject: {
         params: t.Object({
             pid: t.Number()
@@ -48,15 +58,8 @@ export const schema = {
     },
 
     updateRole: {
-        params: t.Object({
-            pid: t.Number(),
-            mid: t.Number(),
-        }),
-        body: t.Partial(
-            t.Object({
-                roleId: t.Number() 
-            })
-        ),
+        params: t.Object({ pid: id, mid: id }),
+        body: t.Object({ roleId: id }),
         response: {
             200: ResponseObject,
             ...errorSchema

@@ -26,7 +26,11 @@ export const schema = {
         }),
         response: {
             200: t.Object({
-                data: t.Array(t.Object({ ...TransactionDetail.properties, classification })),
+                data: t.Array(t.Object({
+                    ...TransactionDetail.properties, classification, createdAt: t.Date(),
+                    cancellationStatus: t.Union([t.Literal('active'), t.Literal('cancelled'), t.Literal('compensation')]),
+                    originalId: t.Nullable(id), compensationId: t.Nullable(id)
+                })),
                 nextCursor: t.Optional(t.Nullable(t.String()))
             }),
             ...errorSchema

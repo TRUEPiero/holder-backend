@@ -29,6 +29,18 @@ export const schema = {
             ...errorSchema
         }
     },
+    telegramStatus: {
+        detail: { tags: ['Telegram'], description: 'Статус привязки и публичное имя бота без @' },
+        response: {
+            200: t.Object({ data: t.Object({ linked: t.Boolean(), botUsername: t.Nullable(t.String()) }) }),
+            ...errorSchema
+        }
+    },
+    unlinkTelegram: {
+        body: t.Object({ confirm: t.Literal(true) }, { additionalProperties: false }),
+        detail: { tags: ['Telegram'], description: 'Отвязать Telegram и отключить личные подписки' },
+        response: { 200: t.Object({ data: t.Object({ linked: t.Boolean() }) }), ...errorSchema }
+    },
     telegramLink: {
         body: t.Object({ confirmReplacement: t.Optional(t.Boolean()) }),
         response: { 200: t.Object({ data: t.Object({ token: t.String() }) }), ...errorSchema }

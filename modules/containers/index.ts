@@ -11,7 +11,7 @@ import { BudgetNotificationRepository } from '../project/src/modules/budget-noti
 import { BudgetNotificationService } from '../project/src/modules/budget-notifications/service'
 import { CategoryBudgetRepository } from '../project/src/modules/category-budgets/repository'
 import { CategoryBudgetService } from '../project/src/modules/category-budgets/service'
-import { telegram } from './telegram'
+import { botUsername, telegram } from './telegram'
 import { i18n } from '../bot/core/i18n'
 import { getRedis } from '@common/redis'
 import { AuthTokenService } from '../user/src/common/services/token'
@@ -150,7 +150,7 @@ const eventBase = new DirectoryService<'events'>('events', [], db);
 const userRepo = new UserRepository(userBase);
 
 const projectRepo = new ProjectRepository(projectBase);
-const memberRoleRepo = new MemberRoleRepository(memberRoleBase)
+const memberRoleRepo = new MemberRoleRepository(memberRoleBase, db)
 const memberRepo = new MembershipRepository(memberBase);
 const cashboxRepo = new CashboxRepository(cashboxBase);
 const budgetRepo = new BudgetRepository(budgetBase);
@@ -171,7 +171,7 @@ const eventRepository = new EventRepository(eventBase);
 const cacheService = new CacheService(getRedis());
 const notificationService = new NotificationService(telegram, i18n);
 
-const userService = new UserService(userRepo, codes, mail, identityRepository);
+const userService = new UserService(userRepo, codes, mail, identityRepository, botUsername);
 const authService = new AuthService(userService);
 const registerService = new RegisterService(codes, userService, mail, identityRepository);
 

@@ -5,6 +5,10 @@ import { BotContext } from '../core/context';
 export class BotService {
     constructor(private readonly bot: Bot<BotContext>) {}
 
+    username() {
+        return this.bot.isInited() ? this.bot.botInfo.username : null
+    }
+
     async sendMessage(chat_id: number | string, text: string, options?: any) {
         await this.bot.api.sendMessage(chat_id, text, options);
     }

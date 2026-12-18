@@ -6,6 +6,14 @@ export class MemberRoleService {
         private repo: MemberRoleRepository,
     ) {}
 
+    assignable() {
+        return this.repo.assignable()
+    }
+
+    async requireAssignable(id: number) {
+        if (!id || !(await this.repo.assignable(id)).length) throw new NotFoundError('ROLE')
+    }
+
     public async getDefault() {
         const filter = {
             isDefault: true

@@ -16,6 +16,15 @@ export const UserController = new Elysia({
 
 .derive(deriveUser)
 
+.get('/telegram', ({ user, set }) => {
+    set.headers['cache-control'] = 'no-store'
+    return { data: userService.telegramStatus(user) }
+}, schema.telegramStatus)
+
+.delete('/telegram', async ({ user }) => ({
+    data: await userService.unlinkTelegram(user)
+}), schema.unlinkTelegram)
+
 .post('/telegram/link', async ({ user, body, set }) => {
     set.headers['cache-control'] = 'no-store'
     return { data: await userService.telegramLink(user, body.confirmReplacement === true) }

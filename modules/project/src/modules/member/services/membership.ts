@@ -79,12 +79,19 @@ export class MembershipService extends CRUD{
         return detail;
     }
 
-    public async update(memberId: number, user: UserEntity, data: any, projectId: number) {
+    async roles(projectId: number, user: UserEntity) {
+        await this.projectService.authorize(projectId, user, 'member:update')
+        return this.memberRoleService.assignable()
+    }
+
+    public async update(memberId: number, user: UserEntity, data: { roleId: number }, projectId: number) {
         await this.projectService.authorize(projectId, user, 'member:update');
 
         const member = await this.repo.findByFilter({id: memberId, projectId});
         if(!member) throw new  NotFoundError("MEMBER");
 
+        if (member.getIsDeleted()) throw new NotFoundError('MEMBER')
+        await this.memberRoleService.requireAssignable(data.roleId)
         const updated = member.update(data);
 
         const res = await this.repo.update(memberId, updated);

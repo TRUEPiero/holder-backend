@@ -29,6 +29,13 @@ export class IdentityRepository {
         })
     }
 
+    unlink(tx: Tx, id: number, sessionVersion: number) {
+        return tx.user.updateMany({
+            where: { id, sessionVersion },
+            data: { telegramId: null, telegram: null }
+        })
+    }
+
     reset(tx: Tx, email: string, sessionVersion: number, hash: string) {
         return tx.user.updateMany({
             where: { email, sessionVersion },

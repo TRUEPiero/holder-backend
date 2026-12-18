@@ -11,6 +11,10 @@ export const MembershipController = new Elysia({
 
 .derive(deriveUser)
 
+.get('/roles', async ({ params, user }) => ({
+    data: await memberService.roles(params.pid, user)
+}), schema.roles)
+
 .get('/', async ({params: {pid}, user}) => {
     const members = await memberService.getByProject(pid, user);
     return {data: members}

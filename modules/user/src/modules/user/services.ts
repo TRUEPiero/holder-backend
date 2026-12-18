@@ -18,7 +18,7 @@ type TelegramFilter = {
 export class UserService implements SettingsOwner {
     
     constructor(private repo: UserRepository, private codes: Confirmations, private mail: MailService,
-        private readonly identity: IdentityRepository) {}
+        private readonly identity: IdentityRepository, private readonly botUsername: () => string | null) {}
 
     public async getById(id: number, actor?: UserEntity) {
         if (actor && id !== actor.getId()) throw new AccessDeniedError()
@@ -81,6 +81,20 @@ export class UserService implements SettingsOwner {
         if(!updated) throw new NotUpdatedError('USER');
 
         return updated;
+    }
+
+    telegramStatus(user: UserEntity) {
+        return { linked: Boolean(user.getTelegramId()), botUsername: this.botUsername() }
+    }
+
+    async unlinkTelegram(user: UserEntity) {
+        const id = user.getId()
+        await this.codes.revokeTelegram(id, async tx => {
+            const changed = await this.identity.unlink(tx, id, user.sessionVersion)
+            if (!changed.count) throw new AppError('TELEGRAM_LINK_CONFLICT', 409, 'Session changed')
+            await this.identity.disableSubscriptions(tx, user.getEmail())
+        })
+        return { linked: false }
     }
 
     async telegramLink(user: UserEntity, replace: boolean) {
