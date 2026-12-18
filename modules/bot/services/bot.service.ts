@@ -1,3 +1,4 @@
+import { AbortController } from 'abort-controller'
 import {Bot, InputFile} from 'grammy';
 import { BotContext } from '../core/context';
 
@@ -22,6 +23,18 @@ export class BotService {
 
     async sendMessage(chat_id: number | string, text: string, options?: any) {
         await this.bot.api.sendMessage(chat_id, text, options);
+    }
+
+    async sendDaily(recipient: string, text: string) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 15000)
+        try {
+            await this.bot.api.sendMessage(recipient, text, {
+                link_preview_options: { is_disabled: true }
+            }, controller.signal)
+        } finally {
+            clearTimeout(timer)
+        }
     }
 
     async editMessage(chat_id: number | string, message_id: number, text: string, options?: any) {

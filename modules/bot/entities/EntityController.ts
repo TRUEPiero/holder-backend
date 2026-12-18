@@ -45,7 +45,7 @@ class EntityController {
 
         const method = replyOrEdit(ctx, isCommand);
         await method(text, {
-            reply_markup: this.keyboard.item(),
+            reply_markup: this.keyboard.item(ctx),
         });
     }
 
@@ -92,7 +92,8 @@ class EntityController {
             i.title = this.config.getTitleKey(i);
         });
 
-        await methodPage("Выберите счет:", {
+        const prompt = data.items.length ? "Выберите счет:" : ctx.t('transfer-no-account');
+        await methodPage(prompt, {
             reply_markup: await this.keyboard.list(data, flags),
         });
 

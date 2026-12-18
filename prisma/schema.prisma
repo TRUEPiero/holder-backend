@@ -50,6 +50,7 @@ enum PermissionSetting {
 }
 
 model User {
+  dailySubscriptions DailySubscription[]
   sessionVersion Int @default(0)
   id       Int        @id @default(autoincrement())
   name     String
@@ -91,6 +92,7 @@ model RegisterVerify {
 }
 
 model Project {
+  dailySubscriptions DailySubscription[]
   tags TransactionTag[]
   categories Category[]
   tagSets TagSet[]
@@ -507,4 +509,59 @@ model TagSetMember {
   @@id([setId, tagId])
   @@index([projectId, tagId])
   @@map("tag_set_member")
+}
+
+model DailySubscription {
+  id Int @id @default(autoincrement())
+  userId Int
+  projectId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  recipient String
+  enabled Boolean @default(false)
+  zone String @default("UTC")
+  localTime String @default("08:00")
+  nextRunAt DateTime?
+  revision Int @default(1)
+  deliveries DailyDelivery[]
+
+  @@unique([userId, projectId])
+  @@index([enabled, nextRunAt])
+  @@map("daily_subscription")
+}
+
+enum DailyStatus {
+  pending
+  preparing
+  sending
+  retry
+  sent
+  skipped
+  failed
+  unknown
+}
+
+model DailyDelivery {
+  id Int @id @default(autoincrement())
+  subscriptionId Int
+  subscription DailySubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  revision Int
+  reportDate DateTime @db.Date
+  status DailyStatus @default(pending)
+  leaseUntil DateTime?
+  attempts Int @default(0)
+  nextAttemptAt DateTime
+  expiresAt DateTime
+  lastErrorCode String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  parts String[] @default([])
+  partCount Int @default(0)
+  sentParts Int @default(0)
+  claim String?
+
+  @@unique([subscriptionId, reportDate])
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseUntil])
+  @@map("daily_delivery")
 }

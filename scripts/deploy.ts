@@ -25,7 +25,8 @@ try {
                           AND typtype IN ('e','d')) AS populated
     `)
     if (state.populated) {
-        const names = [baseline, '0002_identity', '0003_ledger', '0004_tags', '0005_jobs', '0006_transaction_categories']
+        const names = [baseline, '0002_identity', '0003_ledger', '0004_tags', '0005_jobs',
+            '0006_transaction_categories', '0007_daily_summary']
         const history = state.tracked
             ? (await client.query('SELECT * FROM public._prisma_migrations WHERE rolled_back_at IS NULL ORDER BY migration_name')).rows
             : []

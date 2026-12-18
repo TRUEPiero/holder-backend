@@ -56,7 +56,13 @@ scene.label('choice_cashbox').step(async(ctx) => {
 
 scene.wait('wait_cashbox').on(['callback_query'], async(ctx) => {
     const choice = ctx.callbackQuery?.data;
-    const exit = await responseToCancel(ctx, choice);
+    await ctx.answerCallbackQuery();
+    // Older selection messages used the regular cashbox list keyboard.
+    if (choice === 'cashbox_create') {
+        ctx.scene.enter('createEntity', 'cashbox');
+        return;
+    }
+    const exit = await responseToCancel(ctx, choice === 'back' ? 'create_cancel' : choice);
     if(exit) return;
 
     const pagination = /^cashbox_page_(\d+)$/;

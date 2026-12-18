@@ -8,8 +8,9 @@ export class MenuKeyboard {
 
     }
 
-    static projectMenu() {
+    static projectMenu(projectId: number, dailyTitle: string) {
         return new InlineKeyboard()
+            .text(dailyTitle, 'daily:' + projectId).row()
             .text('Список счетов', 'cashbox_page_1')
             .text('Настройки', `project_settings`)
             .row()

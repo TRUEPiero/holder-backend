@@ -9,7 +9,7 @@ import { EntityService } from "../interfaces/entity.service";
 const scene = new Scene<BotContext>("createEntity");
 
 scene.step(async (ctx) => {
-    const entity = ctx.match![1] as EntityType;
+    const entity = ctx.scene.arg === 'cashbox' ? 'cashbox' : ctx.match![1] as EntityType;
 
     ctx.session.entityData = {
         entity,

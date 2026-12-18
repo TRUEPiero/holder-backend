@@ -34,13 +34,27 @@ export function createBot(token: string, client?: ApiClientOptions) {
     }))
     bot.use(async (ctx, next) => {
         if (ctx.chat?.type !== 'private' || !ctx.from) return
-        if (ctx.hasCommand('start')) return next()
+        if (ctx.hasCommand('start')) {
+            // A waiting scene consumes even commands that it does not handle.
+            delete ctx.session.scenes
+            delete ctx.session.daily
+            ctx.session.entityData = {}
+            return next()
+        }
         const user = await container.userService.getTelegramUser({ telegramId: String(ctx.from.id) })
         if (!user || user.getId() !== ctx.session.user_id) return
         return next()
     })
     bot.use(i18n);
     bot.use(scenes.manager());
+    // A previous preview must not advance a different scene's callback step.
+    bot.use(async (ctx, next) => {
+        if (ctx.session.scenes?.stack.length && /^(qe|daily):/.test(ctx.callbackQuery?.data ?? '')) {
+            await ctx.answerCallbackQuery({ text: ctx.t('quick-busy') })
+            return
+        }
+        return next()
+    })
     bot.use(scenes);
 
 

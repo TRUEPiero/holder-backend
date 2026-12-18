@@ -3,7 +3,7 @@ import { EntityListFlags } from "../types"
 
 interface EntityKeyboard {
     list(data: any, flags?: EntityListFlags): Promise<InlineKeyboard>
-    item(): InlineKeyboard
+    item(ctx: import('../core/context').BotContext): InlineKeyboard
 }
 
 export {

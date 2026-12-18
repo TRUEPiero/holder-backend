@@ -6,8 +6,8 @@ import { EntityListFlags } from "../../types";
 import { EntitySettingKeyboard } from "../../interfaces/owner-settings";
 
 const projectKeyboard: EntityKeyboard & EntitySettingKeyboard = {
-    item() {
-        return MenuKeyboard.projectMenu();
+    item(ctx) {
+        return MenuKeyboard.projectMenu(ctx.session.project_id, ctx.t('daily-title'));
     },
     async list(data) { 
         const flags: EntityListFlags = {

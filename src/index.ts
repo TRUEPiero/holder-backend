@@ -1,3 +1,4 @@
+import { startDailyWorker } from '../modules/bot/daily/delivery'
 import { health } from './plugins/health'
 import { startBalanceWorker } from '../modules/events/src/balance'
 import { Elysia } from "elysia";
@@ -21,6 +22,7 @@ await initRedis();
 await initCron();
 await BotController.start();
 startBalanceWorker()
+if (process.env.BOT_TOKEN && process.env.DAILY_SUMMARY_WORKER !== 'false') startDailyWorker()
 
 const app = new Elysia()
   .onError(errorHandler)

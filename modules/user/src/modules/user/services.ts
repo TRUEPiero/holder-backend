@@ -101,6 +101,10 @@ export class UserService implements SettingsOwner {
                 data: { telegramId, telegram: username ?? null }
             })
             if (!changed.count) throw new AppError('INVALID_CONFIRMATION', 422)
+            await tx.dailySubscription.updateMany({
+                where: { userId: id, recipient: { not: telegramId }, enabled: true },
+                data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }
+            })
         })
         return this.getById(id)
     }
@@ -120,6 +124,10 @@ export class UserService implements SettingsOwner {
                 data: { password: hash, sessionVersion: { increment: 1 }, telegramId: null, telegram: null }
             })
             if (!changed.count) throw new NotFoundError('VERIFY')
+            await tx.dailySubscription.updateMany({
+                where: { user: { email }, enabled: true },
+                data: { enabled: false, nextRunAt: null, revision: { increment: 1 } }
+            })
             return true
         })
     }

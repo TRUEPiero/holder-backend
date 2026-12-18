@@ -23,6 +23,7 @@
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
     "@types/nodemailer": "^8.0.0",
+    "abort-controller": "^3.0.0",
     "dotenv": "^17.4.2",
     "elysia": "^1.4.15",
     "grammy": "^1.39.3",
