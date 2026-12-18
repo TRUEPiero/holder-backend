@@ -1,3 +1,4 @@
+import { classification, classificationInclude } from '../classification/selection'
 import db from '@common/prisma'
 import { positiveInt } from '@common/limits'
 import { InvalidFieldError } from '@common/errors'
@@ -30,7 +31,7 @@ export async function history(projectId: number, cashboxId: number, query: Query
             createdAt: { gte: start, lte: end },
             ...(cursor !== undefined ? decode(cursor, scope) : {})
         },
-        include: { tag: true },
+        include: classificationInclude,
         ...(paged ? { orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }], take: limit + 1 } : {})
     })
     const more = paged && rows.length > limit
@@ -38,5 +39,7 @@ export async function history(projectId: number, cashboxId: number, query: Query
     const last = rows.at(-1)
     const nextCursor = more && last
         ? Buffer.from(JSON.stringify([scope, last.createdAt, last.id])).toString('base64url') : null
-    return { data: rows.map(row => new TransactionEntity(row).response()), ...(paged ? { nextCursor } : {}) }
+    return { data: rows.map(row => ({
+        ...new TransactionEntity(row).response(), classification: classification(row, projectId)
+    })), ...(paged ? { nextCursor } : {}) }
 }

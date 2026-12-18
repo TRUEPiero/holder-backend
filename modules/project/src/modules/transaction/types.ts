@@ -28,6 +28,8 @@ type ParamsBetween = {
 }
 
 type ParamsExternal = {
+    categoryId?: number | null
+    tagIds?: number[]
     amount: number | string,
     description?: string,
     type: TransactionTypes

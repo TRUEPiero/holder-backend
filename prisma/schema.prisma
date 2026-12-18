@@ -92,6 +92,8 @@ model RegisterVerify {
 
 model Project {
   tags TransactionTag[]
+  categories Category[]
+  tagSets TagSet[]
   archivedAt DateTime?
   id    Int    @id @default(autoincrement())
   title String
@@ -241,6 +243,13 @@ model CashboxBudget {
 }
 
 model Transaction {
+  categoryId Int?
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  extraTagSetId Int?
+  extraTagSet TagSet? @relation(fields: [extraTagSetId], references: [id], onDelete: Restrict)
+  classificationVersion Int @default(0)
+  @@index([categoryId])
+  @@index([extraTagSetId])
   id          Int     @id @default(autoincrement())
   amount      Decimal
   description String?
@@ -276,6 +285,8 @@ model TransactionTag {
   legacyId Int?
   @@unique([projectId, title])
   @@unique([projectId, legacyId])
+  @@unique([projectId, id])
+  memberships TagSetMember[]
 
   transactions Transaction[]
 
@@ -455,4 +466,45 @@ model JobRun {
 
   @@id([job, period])
   @@map("job_run")
+}
+
+model Category {
+  id Int @id @default(autoincrement())
+  projectId Int
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  title String
+  parentId Int?
+  parent Category? @relation("Tree", fields: [projectId, parentId], references: [projectId, id], onDelete: Restrict)
+  children Category[] @relation("Tree")
+  archivedAt DateTime?
+  transactions Transaction[]
+
+  @@unique([projectId, id])
+  @@unique([projectId, parentId, title])
+  @@map("category")
+}
+
+model TagSet {
+  id Int @id @default(autoincrement())
+  projectId Int
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  key String
+  members TagSetMember[]
+  transactions Transaction[]
+
+  @@unique([projectId, id])
+  @@unique([projectId, key])
+  @@map("tag_set")
+}
+
+model TagSetMember {
+  projectId Int
+  setId Int
+  tagId Int
+  set TagSet @relation(fields: [projectId, setId], references: [projectId, id], onDelete: Restrict)
+  tag TransactionTag @relation(fields: [projectId, tagId], references: [projectId, id], onDelete: Restrict)
+
+  @@id([setId, tagId])
+  @@index([projectId, tagId])
+  @@map("tag_set_member")
 }

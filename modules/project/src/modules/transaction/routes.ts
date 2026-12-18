@@ -31,6 +31,10 @@ export const TransactionController = new Elysia({
     return {data: transaction}
 }, schema.external)
 
+.patch('/:tid/classification', async ({ params, user, body }) => ({
+    data: await transferService.classify(params.pid, params.cid, params.tid, user, body)
+}), schema.classify)
+
 .post('/:tid/cancel', async({headers, params: {pid, cid, tid}, user}) => {
     const transaction = await transferService.cancelTransaction(tid, user, cid, pid, headers['idempotency-key'])
     return {data: transaction}

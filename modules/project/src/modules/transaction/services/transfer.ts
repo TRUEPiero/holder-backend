@@ -1,3 +1,6 @@
+import { normalize, resolveSelection, type Selection } from '../classification/selection'
+import { updateClassification } from '../classification/update'
+import { invalid } from '../classification/transaction'
 import { createHash } from 'node:crypto'
 import { AppError, NotFoundError } from '@common/errors'
 import db from '@common/prisma'
@@ -16,7 +19,13 @@ const retention = positiveInt('LEDGER_KEY_DAYS', 7, 3650) * 86400000
 export class TransferService {
     constructor(private projectService: ProjectService) {}
 
+    async classify(projectId: number, cashboxId: number, id: number, user: UserEntity, input: Selection & { version: number }) {
+        await this.projectService.authorize(projectId, user, 'transaction:create')
+        return updateClassification(projectId, cashboxId, id, input)
+    }
+
     transferMoneyBetweenCashbox(projectId: number, cashboxId: number, request: ParamsBetween, user: UserEntity, key?: string) {
+        if ('categoryId' in request || 'tagIds' in request) throw invalid()
         if (cashboxId === request.to) throw new SameIdError()
         const { to, amount, description, tag } = request
         return this.post(projectId, cashboxId, { to, amount, description, tag }, user, key)
@@ -35,15 +44,22 @@ export class TransferService {
         const kind = 'type' in request ? request.type : 'transfer'
         const description = request.description ?? null
         if (description !== null && typeof description !== 'string') throw new AppError('INVALID_DESCRIPTION', 422)
-        const command = [kind, projectId, cashboxId, destination, amount.toFixed(), description, request.tag?.id, request.tag?.title]
+        const selection = normalize(request)
+        const command: unknown[] = [kind, projectId, cashboxId, destination, amount.toFixed(), description, request.tag?.id, request.tag?.title]
+        // Keep fingerprints of legacy commands stable across deployment.
+        if (selection.tagIds !== undefined || selection.categoryId !== undefined) command.push(selection)
         return this.execute(projectId, authorId, key, command, async tx => {
             const ids = destination === null ? [cashboxId] : [cashboxId, destination]
             await this.lockAccounts(tx, projectId, ids)
+            const classification = await resolveSelection(tx, projectId, selection)
             const tag = await this.getFirstTagOrCreate(tx, projectId, request.tag)
             const legs: Leg[] = []
             for (const id of ids) {
                 const type = kind === 'income' || id === destination ? 'income' : 'expense'
-                legs.push(await this.write(tx, { cashboxId: id, amount, type, authorId, description, tagId: tag?.id ?? null }))
+                legs.push(await this.write(tx, {
+                    cashboxId: id, amount, type, authorId, description,
+                    tagId: tag?.id ?? null, ...classification
+                }))
             }
             await tx.transfer.create({ data: {
                 expenseId: legs.find(leg => leg.type === 'expense')?.id,
@@ -60,7 +76,7 @@ export class TransferService {
             const match = { id: transactionId, cashboxId, cashbox: { projectId } }
             const transfer = await tx.transfer.findFirst({
                 where: { OR: [{ income: match }, { expense: match }] },
-                include: { expense: true, income: true }
+                select: { id: true }
             })
             if (!transfer) throw new NotFoundError('TRANSFER')
             const claimed = await tx.transfer.updateMany({
@@ -68,12 +84,17 @@ export class TransferService {
                 data: { cancelAt: new Date() }
             })
             if (!claimed.count) throw new AlreadyCanceledError()
-            const original = [transfer.expense, transfer.income].filter((leg): leg is Transaction => leg !== null)
+            const current = await tx.transfer.findUniqueOrThrow({
+                where: { id: transfer.id }, include: { expense: true, income: true }
+            })
+            const original = [current.expense, current.income].filter((leg): leg is Transaction => leg !== null)
             await this.lockAccounts(tx, projectId, original.map(leg => leg.cashboxId))
             const legs: Leg[] = []
-            for (const { amount, type, cashboxId, tagId, description, authorId } of original) {
+            for (const entry of original) {
+                const { amount, type, cashboxId, tagId, categoryId, extraTagSetId, description, authorId } = entry
                 legs.push(await this.write(tx, {
-                    amount, cashboxId, tagId, description, authorId, type: type === 'expense' ? 'income' : 'expense'
+                    amount, cashboxId, tagId, categoryId, extraTagSetId, description, authorId,
+                    type: type === 'expense' ? 'income' : 'expense'
                 }))
             }
             await tx.transfer.update({ where: { id: transfer.id }, data: {
@@ -96,7 +117,7 @@ export class TransferService {
         }
     }
 
-    private async write(tx: PrismaTxClient, data: Pick<Transaction, 'amount'|'type'|'authorId'|'cashboxId'|'description'|'tagId'>) {
+    private async write(tx: PrismaTxClient, data: Pick<Transaction, 'amount'|'type'|'authorId'|'cashboxId'|'description'|'tagId'> & Partial<Pick<Transaction, 'categoryId' | 'extraTagSetId'>>) {
         const balance = data.type === 'income' ? { increment: data.amount } : { decrement: data.amount }
         await tx.cashbox.update({ where: { id: data.cashboxId }, data: { balance } })
         return tx.transaction.create({ data, include: { tag: true } })

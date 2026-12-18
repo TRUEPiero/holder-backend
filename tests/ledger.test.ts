@@ -337,6 +337,8 @@ test('Budget Swagger documents insights on active, create and update', async () 
     const response = await docs.handle(new Request('http://localhost/swagger/json'))
     const doc = await response.json() as { paths: Record<string, Record<string, { responses: Record<string, unknown> }>> }
     const root = '/project/{pid}/cashbox/{cid}/budget'
+    expect(doc.paths['/project/{pid}/categories'].post).toBeDefined()
+    expect(doc.paths['/project/{pid}/cashbox/{cid}/transaction/{tid}/classification'].patch).toBeDefined()
     const budget = doc.paths[root] ?? doc.paths[root + '/']
     for (const operation of [budget.get, budget.post, doc.paths[root + '/{bid}'].patch]) {
         const success = JSON.stringify(operation.responses['200'])
@@ -439,4 +441,193 @@ test('B14 concurrent expense, repeated reads and failed aggregation', async () =
     }
     expect(await (await request(path)).json()).toEqual(after)
     expect(await counts()).toEqual(baseline)
+})
+
+async function createdId(path: string, body: object) {
+    const response = await request(path, body)
+    expect(response.status).toBe(200)
+    const result = await response.json() as { data: { id: number } }
+    return result.data.id
+}
+
+test('C01–C04 C07 project catalogs, tree invariants and paging', async () => {
+    const { id, path } = await fixture()
+    const categories = '/project/' + id + '/categories'
+    const tags = '/project/' + id + '/tags'
+    const root = await createdId(categories, { title: 'Home' })
+    const child = await createdId(categories, { parentId: root, title: 'Repair' })
+    const patch = (id: number, body: object) => request(categories + '/' + id, body, undefined, 'PATCH')
+    expect((await patch(child, { title: 'Work' })).status).toBe(200)
+    for (const body of [{ title: ' ' }, { title: 'x'.repeat(81) }, { title: 'No', parentId: child }])
+        expect((await request(categories, body)).status).toBe(422)
+    expect((await request(categories, { title: ' Home ' })).status).toBe(409)
+    const foreign = '/project/' + (await fixture()).id + '/categories'
+    const other = await createdId(foreign, { title: 'Home' })
+    expect((await request(categories, { title: 'Other', parentId: other })).status).toBe(404)
+    expect((await patch(root, { archived: true })).status).toBe(409)
+    for (const id of [child, root, root]) expect((await patch(id, { archived: true })).status).toBe(200)
+    expect(await (await request(categories)).json()).toEqual({ data: [], nextAfterId: null })
+    const race = await Promise.all([1, 2].map(() => request(categories, { title: 'Race' })))
+    expect(race.map(r => r.status).sort()).toEqual([200, 409])
+    const parentId = await createdId(categories, { title: 'Concurrent' })
+    const results = await Promise.all([
+        patch(parentId, { archived: true }), request(categories, { title: 'Child', parentId })
+    ])
+    expect(results.map(r => r.status).sort()).toEqual([200, 409])
+    const first = await createdId(tags, { title: 'A' })
+    expect(await createdId(tags, { title: ' A ' })).toBe(first)
+    const second = await createdId(tags, { title: 'B' })
+    expect(await (await request(tags + '?limit=1')).json()).toMatchObject({ nextAfterId: first })
+    expect(await (await request(tags + '?limit=200&afterId=' + first)).json()).toEqual({
+        data: [{ id: second, title: 'B' }], nextAfterId: null
+    })
+    expect((await request(tags + '?limit=201')).status).toBe(422)
+    expect((await request(path + '/tags')).status).toBe(200)
+    expect((await api.handle(new Request('http://localhost' + categories))).status).toBe(401)
+})
+
+test('C04 catalog permissions and revocation', async () => {
+    const { id } = await fixture()
+    for (const name of ['viewer', 'editor', 'writer']) {
+        const row = await db.user.create({ data: { name, password: owner.password, email: crypto.randomUUID() + '@example.test' } })
+        const role = await db.memberRole.upsert({ where: { name }, create: { name }, update: {} })
+        const rights = [{ entity: 'transaction', setting: 'read' }, { entity: 'transaction', setting: 'create' },
+            { entity: 'project', setting: 'update' }] as const
+        for (const right of rights.slice(0, name === 'editor' ? 3 : name === 'writer' ? 2 : 1)) {
+            const permission = await db.permission.upsert({ where: { entity_setting: right }, create: right, update: {} })
+            await db.rolePermissions.createMany({
+                data: [{ roleId: role.id, permissionId: permission.id }], skipDuplicates: true
+            })
+        }
+        const membership = await db.projectMember.create({ data: { projectId: id, userId: row.id, roleId: role.id } })
+        const actor = await container.userService.getById(row.id)
+        const catalog = container.catalog
+        await catalog.categories(id, actor, {})
+        const create = catalog.create(id, actor, { title: name })
+        if (name === 'editor') await create
+        else await expect(create).rejects.toMatchObject({ status: 403 })
+        if (name === 'writer') await catalog.tag(id, actor, 'Writer')
+        await db.projectMember.update({ where: { id: membership.id }, data: { isDeleted: true } })
+        await expect(catalog.categories(id, actor, {})).rejects.toMatchObject({ status: 403 })
+    }
+})
+
+test('C05–C11 classification, exact replay and concurrent edits', async () => {
+    const { id, path, balance, b } = await fixture()
+    const base = '/project/' + id
+    const categoryId = await createdId(base + '/categories', { title: 'Food' })
+    const tags = []
+    for (let n = 0; n < 10; n++) tags.push(await createdId(base + '/tags', { title: 'T' + n }))
+    const [first, second, third] = tags
+    const foreign = '/project/' + (await fixture()).id
+    const other = await createdId(foreign + '/tags', { title: 'T0' })
+    const key = crypto.randomUUID()
+    const body = { amount: '10', type: 'expense', categoryId, tagIds: [first, third, second] }
+    const post = (fields: object) => request(path + '/external', { ...body, ...fields }, key)
+    for (const fields of [{ tagIds: [...tags, 999] }, { tagIds: [first, first] }, { tagIds: [0] }, { tag: { id: first } }])
+        expect((await post(fields)).status).toBe(422)
+    expect((await post({ tagIds: [first, other] })).status).toBe(404)
+    expect((await request(path + '/transfer', { amount: 1, to: b.id, categoryId })).status).toBe(422)
+    expect(await balance()).toBe('0')
+    const [one, two] = await Promise.all([post({}), post({ tagIds: [first, second, third] })])
+    expect(one.status).toBe(200)
+    const result = await one.json() as { data: { id: number } }
+    expect(await two.json()).toEqual(result)
+    expect((await post({ tagIds: [second, first, third] })).status).toBe(409)
+    expect((await post({ categoryId: null })).status).toBe(409)
+    const tid = result.data.id
+    const patch = (input: object) => request(path + '/' + tid + '/classification', input, undefined, 'PATCH')
+    for (const suffix of ['/', '/?paged=true&limit=1']) {
+        const history = await (await request(path + suffix)).json()
+        expect(history).toMatchObject({ data: [{ tag: { id: first }, classification: {
+            version: 0, category: { id: categoryId }, tags: [first, second, third].map(id => ({ id }))
+        } }] })
+    }
+    expect((await patch({ version: 0, tagIds: [other] })).status).toBe(404)
+    expect(await (await patch({ version: 0, categoryId: null })).json()).toMatchObject({
+        data: { category: null, version: 1, tags: [first, second, third].map(id => ({ id })) }
+    })
+    const race = await Promise.all([tags, []].map(tagIds => patch({ version: 1, tagIds })))
+    expect(race.map(r => r.status).sort()).toEqual([200, 409])
+    expect((await patch({ version: 1, tagIds: [] })).status).toBe(409)
+    expect((await patch({ version: 2, tagIds: tags })).status).toBe(200)
+    expect(await (await patch({ version: 3, tagIds: [], categoryId: null })).json()).toEqual({
+        data: { category: null, version: 4, tags: [] }
+    })
+    expect(await (await post({})).json()).toEqual(result)
+    expect(await balance()).toBe('-10')
+})
+
+test('C12 concurrent cancellation copies a complete selection', async () => {
+    const { id, path, a, balance } = await fixture()
+    const catalog = container.catalog
+    const category = await catalog.create(id, user, { title: 'Food' })
+    const tagIds = await Promise.all(['A','B'].map(async name => (await catalog.tag(id, user, name)).id))
+    const service = container.transferService
+    const command = { type: 'expense', amount: 10, categoryId: category.id, tagIds } as const
+    const [row, other] = await Promise.all([1, 2].map(() => service.transferWithExternal(id, a.id, command, user)))
+    expect(row.extraTagSetId).toBe(other.extraTagSetId)
+    await catalog.update(id, category.id, user, { archived: true })
+    await expect(service.transferWithExternal(id, a.id, command, user)).rejects.toMatchObject({ status: 409 })
+    const edit = (tid: number) => request(path + '/' + tid + '/classification', { version: 0, tagIds: [] }, undefined, 'PATCH')
+    const [response, [reverse]] = await Promise.all([edit(row.id), service.cancelTransaction(row.id, user, a.id, id)])
+    expect([200,409]).toContain(response.status)
+    const current = await db.transaction.findUniqueOrThrow({ where: { id: row.id } })
+    expect(reverse.categoryId).toBe(category.id)
+    expect(reverse.tagId).toBe(current.tagId)
+    expect(reverse.extraTagSetId).toBe(current.extraTagSetId)
+    for (const tid of [row.id, reverse.id]) expect((await edit(tid)).status).toBe(409)
+    expect(await balance()).toBe('-10')
+})
+
+test('C13 failed classified debit rolls back its set, balance and replay key', async () => {
+    const { id, a, balance } = await fixture()
+    const tagIds = await Promise.all(['A','B'].map(async name => (await container.catalog.tag(id, user, name)).id))
+    const key = crypto.randomUUID()
+    const pay = () => container.transferService.transferWithExternal(id, a.id, { type: 'expense', amount: 1, tagIds }, user, key)
+    await db.$executeRaw`ALTER TABLE "transaction" ADD CONSTRAINT test_set CHECK ("extraTagSetId" IS NULL) NOT VALID`
+    try {
+        await expect(pay()).rejects.toThrow()
+        expect(await balance()).toBe('0')
+        expect(await db.tagSet.count({ where: { projectId: id } })).toBe(0)
+    } finally {
+        await db.$executeRaw`ALTER TABLE "transaction" DROP CONSTRAINT test_set`
+    }
+    await pay()
+    expect(await balance()).toBe('-1')
+})
+
+test('C05 C07 C08 C12 legacy history, foreign and closed operations', async () => {
+    const { id, a, b, path } = await fixture()
+    const { transferService: service } = container
+    const tag = await db.transactionTag.create({ data: { projectId: id, title: 'Old', legacyId: 2147483647 } })
+    const leg = await service.transferWithExternal(id, a.id, { type: 'income', amount: 1, tag: { id: 2147483647 } }, user)
+    expect(await (await request(path + '/')).json()).toMatchObject({
+        data: [{ classification: { category: null, tags: [{ id: tag.id }], version: 0 } }]
+    })
+    const [internal] = await service.transferMoneyBetweenCashbox(id, a.id, { amount: 1, to: b.id }, user)
+    const edit = (cid: number, tid: number) => service.classify(id, cid, tid, user, { version: 0, tagIds: [] })
+    await expect(edit(a.id, internal.id)).rejects.toMatchObject({ status: 409 })
+    await expect(edit(b.id, leg.id)).rejects.toMatchObject({ status: 404 })
+    const standalone = await db.transaction.create({
+        data: { cashboxId: a.id, authorId: owner.id, type: 'expense', amount: '1', tagId: tag.id }
+    })
+    expect(await edit(a.id, standalone.id)).toEqual({ category: null, tags: [], version: 1 })
+    await container.cashboxService.delete(a.id, user, id)
+    await expect(edit(a.id, leg.id)).rejects.toMatchObject({ status: 409 })
+})
+
+test('C19 project tags default to 50 including unused tags', async () => {
+    const { id } = await fixture()
+    const path = '/project/' + id + '/tags'
+    await db.transactionTag.createMany({
+        data: Array.from({ length: 51 }, (_, n) => ({ projectId: id, title: 'Unused ' + n }))
+    })
+    const tags = await db.transactionTag.findMany({
+        where: { projectId: id }, select: { id: true, title: true }, orderBy: { id: 'asc' }
+    })
+    const cursor = tags[49].id
+    expect(await (await request(path)).json()).toEqual({ data: tags.slice(0, 50), nextAfterId: cursor })
+    expect(await (await request(path + '?afterId=' + cursor)).json()).toEqual({ data: tags.slice(50), nextAfterId: null })
+    expect((await request(path + '?limit=0')).status).toBe(422)
 })

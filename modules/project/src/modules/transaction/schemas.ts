@@ -1,15 +1,34 @@
 import { errorSchema } from "@schemas/error";
 import { t } from 'elysia';
-import { ResponseGrouped, ResponseObject, ResponseObjects, Tag, TypesUnion } from "./types";
+import { TransactionDetail, ResponseGrouped, ResponseObject, ResponseObjects, Tag, TypesUnion } from "./types";
+
+const id = t.Integer({ minimum: 1, maximum: 2147483647 })
+const selection = {
+    categoryId: t.Optional(t.Nullable(id)),
+    tagIds: t.Optional(t.Array(id, { maxItems: 10, uniqueItems: true }))
+}
+const classification = t.Object({
+    version: t.Integer(),
+    category: t.Nullable(t.Object({ id, title: t.String(), parentId: t.Nullable(id), archived: t.Boolean() })),
+    tags: t.Array(t.Object({ id, title: t.String() }))
+})
 
 export const schema = {
+    classify: {
+        params: t.Object({ pid: id, cid: id, tid: id }),
+        body: t.Object({ version: t.Integer({ minimum: 0, maximum: 2147483647 }), ...selection }),
+        response: { 200: t.Object({ data: classification }), ...errorSchema }
+    },
     getByCashbox: {
         params: t.Object({
             pid: t.Number(),
             cid: t.Number()
         }),
         response: {
-            200: ResponseObjects,
+            200: t.Object({
+                data: t.Array(t.Object({ ...TransactionDetail.properties, classification })),
+                nextCursor: t.Optional(t.Nullable(t.String()))
+            }),
             ...errorSchema
         },
         query: t.Partial(t.Object({
@@ -53,7 +72,7 @@ export const schema = {
             amount: t.Union([t.Number(), t.String({ maxLength: 100 })]),
             tag: t.Optional(Tag),
             description: t.Optional(t.String())
-        }),
+        }, { additionalProperties: true }),
         response: {
             200: ResponseObjects,
             ...errorSchema
@@ -71,6 +90,7 @@ export const schema = {
         body: t.Object({
             amount: t.Union([t.Number(), t.String({ maxLength: 100 })]),
             type: TypesUnion,
+            ...selection,
             tag: t.Optional(Tag),
             description: t.Optional(t.String())
         }),

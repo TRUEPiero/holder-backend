@@ -2,6 +2,12 @@ import { t } from 'elysia'
 import { errorSchema } from '@schemas/error'
 import { AppError } from '@common/errors'
 
+const tagGroups = t.Array(t.Object({
+    tagId: t.Nullable(t.Integer()),
+    title: t.Nullable(t.String()),
+    amount: t.String()
+}))
+
 const response = t.Object({
     projectId: t.Integer(),
     start: t.String(),
@@ -13,11 +19,14 @@ const response = t.Object({
     expense: t.String(),
     net: t.String(),
     operationCount: t.Integer(),
-    expensesByTag: t.Array(t.Object({
-        tagId: t.Nullable(t.Integer()),
+    expensesByTag: tagGroups,
+    expensesByAllTags: t.Optional(tagGroups),
+    expensesByCategory: t.Optional(t.Array(t.Object({
+        categoryId: t.Nullable(t.Integer()),
+        parentId: t.Nullable(t.Integer()),
         title: t.Nullable(t.String()),
         amount: t.String()
-    }))
+    })))
 })
 
 export type Summary = typeof response.static
@@ -27,6 +36,7 @@ export const summarySchema = {
     query: t.Object({
         start: t.String({ description: 'Начало периода включительно, RFC 3339' }),
         end: t.String({ description: 'Момент расчёта остатка включительно, RFC 3339' }),
+        includeClassification: t.Optional(t.Union([t.Literal('true'), t.Literal('false')])),
         cashboxIds: t.Optional(t.String({ description: 'Уникальные ID счетов через запятую' }))
     }),
     response: { 200: t.Object({ data: response }), ...errorSchema },
@@ -63,7 +73,9 @@ export function parseSummary(pid: string, query: typeof summarySchema.query.stat
 
     const cashboxIds = query.cashboxIds?.split(',').map(id => identifier(id, 'cashboxIds'))
     if (cashboxIds && new Set(cashboxIds).size !== cashboxIds.length) invalid('cashboxIds')
-    return { projectId, start, end, cashboxIds }
+    return { projectId, start, end, cashboxIds,
+        ...(query.includeClassification === 'true' ? { includeClassification: true } : {})
+    }
 }
 
 export type SummaryFilter = ReturnType<typeof parseSummary>

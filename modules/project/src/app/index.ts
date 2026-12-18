@@ -2,6 +2,7 @@ import {Elysia} from 'elysia';
 import { ProjectController } from '../modules/project/routes';
 import { CashboxController } from '../modules/cashbox/routes';
 import { TransactionController } from '../modules/transaction/routes';
+import { CatalogController } from '../modules/transaction/classification/routes'
 import { MembershipController } from '../modules/member/routes';
 import { SettingController } from '../modules/setting/routes';
 import { BudgetController } from '../modules/budget/routes';
@@ -10,6 +11,7 @@ export const app = new Elysia()
 .use(ProjectController)
 .use(CashboxController)
 .use(TransactionController)
+.use(CatalogController)
 .use(MembershipController)
 .use(SettingController)
 .use(BudgetController)

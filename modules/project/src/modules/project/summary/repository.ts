@@ -5,7 +5,8 @@ import type { Summary, SummaryFilter } from './contract'
 const Decimal = Prisma.Decimal.clone({ precision: 80 })
 type Client = Prisma.TransactionClient
 type Balances = Pick<Summary, 'balance' | 'cashboxes'>
-type Turnover = Pick<Summary, 'income' | 'expense' | 'net' | 'operationCount' | 'expensesByTag'>
+type Turnover = Pick<Summary, 'income' | 'expense' | 'net' | 'operationCount' | 'expensesByTag' |
+    'expensesByCategory' | 'expensesByAllTags'>
 
 function selectedAccounts({ projectId, cashboxIds }: SummaryFilter): Prisma.CashboxWhereInput {
     return { projectId, id: cashboxIds ? { in: cashboxIds } : undefined }
@@ -85,6 +86,64 @@ async function expenseGroups(tx: Client, projectId: number, amounts: Map<number 
     return groups
 }
 
+type Amounts = Map<number | null, Prisma.Decimal>
+
+function addAmount(target: Amounts, id: number | null, amount: Prisma.Decimal) {
+    target.set(id, amount.plus(target.get(id) ?? 0))
+}
+
+async function categoryGroups(tx: Client, projectId: number, where: Prisma.TransactionWhereInput) {
+    const rows = await tx.transaction.groupBy({
+        by: ['categoryId', 'type'], where, _sum: { amount: true }, orderBy: { categoryId: 'asc' }
+    })
+    const totals: Amounts = new Map()
+    for (const row of rows) {
+        const amount = new Decimal(row._sum.amount ?? 0)
+        addAmount(totals, row.categoryId, row.type === 'expense' ? amount : amount.negated())
+    }
+    const categories = await tx.category.findMany({
+        where: { projectId, id: { in: [...totals.keys()].filter(id => id !== null) } },
+        select: { id: true, title: true, parentId: true }
+    })
+    const lookup = new Map(categories.map(item => [item.id, item]))
+    return [...totals].map(([categoryId, amount]) => {
+        const category = categoryId === null ? null : lookup.get(categoryId)
+        if (categoryId !== null && !category) throw new Error('Invalid category scope')
+        return { categoryId, title: category?.title ?? null, parentId: category?.parentId ?? null, amount: amount.toFixed() }
+    })
+}
+
+async function allTagGroups(tx: Client, projectId: number, where: Prisma.TransactionWhereInput, first: Amounts) {
+    // Each additional tag receives the full signed amount. Never add it to the ledger total.
+    const amounts = new Map(first)
+    const batchSize = 500
+    let afterId = 0
+    while (true) {
+        const sets = await tx.tagSet.findMany({
+            where: { projectId, id: { gt: afterId }, transactions: { some: where } },
+            orderBy: { id: 'asc' }, take: batchSize,
+            select: { id: true, members: { select: { tagId: true } } }
+        })
+        if (!sets.length) break
+        const members = new Map(sets.map(set => [set.id, set.members]))
+        const rows = await tx.transaction.groupBy({
+            by: ['extraTagSetId', 'type'],
+            where: { ...where, extraTagSetId: { in: sets.map(set => set.id) } },
+            _sum: { amount: true }
+        })
+        for (const row of rows) {
+            if (row.extraTagSetId === null) continue
+            const amount = new Decimal(row._sum.amount ?? 0)
+            const signed = row.type === 'expense' ? amount : amount.negated()
+            for (const member of members.get(row.extraTagSetId) ?? []) addAmount(amounts, member.tagId, signed)
+        }
+        if (sets.length < batchSize) break
+        afterId = sets[sets.length - 1].id
+    }
+    const groups = await expenseGroups(tx, projectId, amounts)
+    return groups.sort((a, b) => (a.tagId ?? Infinity) - (b.tagId ?? Infinity))
+}
+
 export async function turnover(tx: Client, filter: SummaryFilter): Promise<Turnover> {
     const period = {
         cashbox: selectedAccounts(filter),
@@ -121,7 +180,14 @@ export async function turnover(tx: Client, filter: SummaryFilter): Promise<Turno
         operationCount += row._count
     }
 
+    const where = { ...period, ...externalExpense }
+    const classification = filter.includeClassification ? {
+        expensesByCategory: await categoryGroups(tx, filter.projectId, where),
+        expensesByAllTags: await allTagGroups(tx, filter.projectId, where, amounts)
+    } : {}
+
     return {
+        ...classification,
         income: income.toFixed(),
         expense: expense.toFixed(),
         net: income.minus(expense).toFixed(),

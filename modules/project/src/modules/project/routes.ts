@@ -4,7 +4,7 @@ import { deriveUser } from '@plugins/deriveUser';
 import { schema } from './schemas';
 import { container } from '../../../../containers';
 
-const {projectService, transactionTagService} = container;
+const {projectService} = container;
 
 export const ProjectController = new Elysia({
     prefix: '/project'
@@ -27,11 +27,6 @@ export const ProjectController = new Elysia({
     const data = await container.projectSummaryService.get(user, filter)
     return { data }
 }, summarySchema)
-
-.get('/:pid/tags', async({params: {pid}, user}) => {
-    const tags = await transactionTagService.getByProject(pid, user);
-    return {data: tags};
-}, schema.tags)
 
 .post('/', async({user, body}) => {
     const project =  await projectService.create(user, body)

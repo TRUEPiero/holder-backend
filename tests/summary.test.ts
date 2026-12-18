@@ -154,6 +154,7 @@ test('S09–S11 role changes and mixed account selections', async () => {
     }
     await db.projectMember.update({ where: { id: member.id }, data: { isDeleted: true } })
     expect((await request(id, period, session)).status).toBe(403)
+    expect((await request(id, period + '&includeClassification=true', session)).status).toBe(403)
     await expect(check()).rejects.toThrow('ACCESS_DENIED')
     for (const other of [foreign.id, 2147483647]) {
         const response = await request(id, period + '&cashboxIds=' + own.id + ',' + other)
@@ -351,4 +352,107 @@ test('S05 standalone untagged expenses keep exact totals at both boundaries', as
         balance: '-0.3', expense: '0.3', operationCount: 2,
         expensesByTag: [{ tagId: null, title: null, amount: '0.3' }]
     } })
+})
+
+const expanded = period + '&includeClassification=true'
+
+test('C14 C16 C18 independent groups, edits and signed reversals', async () => {
+    const { id } = await project()
+    const a = await account(id, 'A')
+    const b = await account(id, 'B')
+    const catalog = container.catalog
+    const parent = await catalog.create(id, user, { title: 'Home' })
+    const child = await catalog.create(id, user, { title: 'Food', parentId: parent.id })
+    const first = await catalog.tag(id, user, 'Family')
+    const second = await catalog.tag(id, user, 'Trip')
+    async function debit(amount: string, categoryId: number, tagIds: number[]) {
+        const leg = await transfers.transferWithExternal(id, a.id, { type: 'expense', amount, categoryId, tagIds }, user)
+        return db.transaction.update({ where: { id: leg.id }, data: { createdAt: new Date(start) } })
+    }
+    const leg = await debit('100', child.id, [first.id, second.id])
+    await debit('20', parent.id, [second.id])
+    await external(id, a.id, 'income', '10')
+    const pair = await transfers.transferMoneyBetweenCashbox(id, a.id, { amount: 30, to: b.id }, user)
+    await db.transaction.updateMany({ where: { id: { in: pair.map(row => row.id) } }, data: { createdAt: new Date(end) } })
+    const read = async () => (await request(id, expanded)).json()
+    const before = await read()
+    expect(before).toMatchObject({ data: {
+        expense: '120', operationCount: 3,
+        expensesByCategory: [{ categoryId: parent.id, amount: '20' }, { categoryId: child.id, parentId: parent.id, amount: '100' }],
+        expensesByTag: [{ tagId: first.id, amount: '100' }, { tagId: second.id, amount: '20' }],
+        expensesByAllTags: [{ tagId: first.id, amount: '100' }, { tagId: second.id, amount: '120' }]
+    } })
+    const old = await (await request(id)).json()
+    expect(JSON.stringify(old)).not.toContain('expensesByAllTags')
+    expect(await (await request(id, period + '&includeClassification=false')).json()).toEqual(old)
+    const original = repository.turnover
+    const hook = spyOn(repository, 'turnover').mockImplementationOnce(async (tx, filter) => {
+        await transfers.classify(id, a.id, leg.id, user, {
+            version: 0, categoryId: parent.id, tagIds: [second.id, first.id]
+        })
+        return original(tx, filter)
+    })
+    try {
+        expect(await read()).toEqual(before)
+        expect(hook).toHaveBeenCalledTimes(1)
+    } finally { hook.mockRestore() }
+    expect(await read()).toMatchObject({ data: {
+        expensesByCategory: [{ categoryId: parent.id, amount: '120' }],
+        expensesByTag: [{ tagId: second.id, amount: '120' }]
+    } })
+    for (const category of [child, parent]) await catalog.update(id, category.id, user, { archived: true })
+    const [refund] = await transfers.cancelTransaction(leg.id, user, a.id, id)
+    await db.transaction.update({ where: { id: refund.id }, data: { createdAt: december } })
+    await container.cashboxService.delete(a.id, user, id)
+    const next = 'start=' + december.toISOString() + '&end=' + december.toISOString() + '&includeClassification=true'
+    expect(await (await request(id, next)).json()).toMatchObject({ data: {
+        expensesByCategory: [{ categoryId: parent.id, amount: '-100' }],
+        expensesByAllTags: [{ amount: '-100' }, { amount: '-100' }]
+    } })
+})
+
+test('C15 C17 precise unclassified boundary and invalid access', async () => {
+    const { id } = await project()
+    const a = await account(id, 'A')
+    const b = await account(id, 'B')
+    const query = expanded + '&cashboxIds=' + a.id
+    expect(await (await request(id, query)).json()).toMatchObject({ data: {
+        expensesByCategory: [], expensesByAllTags: []
+    } })
+    await external(id, a.id, 'expense', '0.1')
+    await external(id, a.id, 'expense', '0.200000000000000000000000000001', end)
+    await external(id, b.id, 'expense', '5')
+    const amount = '0.300000000000000000000000000001'
+    expect(await (await request(id, query)).json()).toMatchObject({ data: {
+        expensesByCategory: [{ categoryId: null, amount }], expensesByAllTags: [{ tagId: null, amount }]
+    } })
+    expect((await request(id, query, '')).status).toBe(401)
+    expect((await request(id, period + '&includeClassification=yes')).status).toBe(422)
+})
+
+test('C18 many distinct tag sets use bounded batches', async () => {
+    const { id: projectId } = await project()
+    const box = await account(projectId, 'Batch', '-1001')
+    const tags = await db.transactionTag.createManyAndReturn({
+        data: Array.from({ length: 1002 }, (_, index) => ({ projectId, title: 'Tag ' + index }))
+    })
+    const [main, ...extra] = tags
+    const sets = await db.tagSet.createManyAndReturn({
+        data: extra.map(tag => ({ projectId, key: String(tag.id) }))
+    })
+    await db.tagSetMember.createMany({
+        data: sets.map(set => ({ projectId, setId: set.id, tagId: Number(set.key) }))
+    })
+    await db.transaction.createMany({
+        data: sets.map(set => ({
+            cashboxId: box.id, authorId: owner.id, type: 'expense' as const, amount: '1',
+            tagId: main.id, extraTagSetId: set.id, createdAt: new Date(start)
+        }))
+    })
+    const filter = parseSummary(String(projectId), { start, end, includeClassification: 'true' })
+    const result = await db.$transaction(tx => repository.turnover(tx, filter), { isolationLevel: 'RepeatableRead' })
+    expect(result.expensesByAllTags?.filter(group => group.amount === '1')).toHaveLength(1001)
+    expect(result.expense).toBe('1001')
+    expect(result.expensesByAllTags).toHaveLength(1002)
+    expect(result.expensesByAllTags?.find(group => group.tagId === main.id)?.amount).toBe('1001')
 })
