@@ -38,6 +38,7 @@ export function createBot(token: string, client?: ApiClientOptions) {
             // A waiting scene consumes even commands that it does not handle.
             delete ctx.session.scenes
             delete ctx.session.daily
+            delete ctx.session.favorites
             ctx.session.entityData = {}
             return next()
         }
@@ -49,10 +50,13 @@ export function createBot(token: string, client?: ApiClientOptions) {
     bot.use(scenes.manager());
     // A previous preview must not advance a different scene's callback step.
     bot.use(async (ctx, next) => {
-        if (ctx.session.scenes?.stack.length && /^(qe|daily):/.test(ctx.callbackQuery?.data ?? '')) {
+        const button = ctx.callbackQuery?.data
+        if (ctx.session.scenes?.stack.length && /^(qe|daily|fav):/.test(button ?? '')) {
             await ctx.answerCallbackQuery({ text: ctx.t('quick-busy') })
             return
         }
+        if (button && !button.startsWith('fav:')) delete ctx.session.favorites
+        if (button === 'fav:open') delete ctx.session.daily
         return next()
     })
     bot.use(scenes);

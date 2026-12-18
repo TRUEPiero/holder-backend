@@ -5,6 +5,7 @@ import type { Entry } from './parse'
 export type Owner = { chatId: number, senderId: number, userId: number }
 export type Selection = { projectId: number, cashboxId: number }
 export type Draft = Selection & {
+    favorite?: { id: number, version: number }
     choices?: number[]
     context: Selection
     update: number
@@ -21,13 +22,14 @@ function prefix(owner: Owner) {
     return `quick:${owner.chatId}:${owner.senderId}:${owner.userId}:`
 }
 
-export async function createDraft(owner: Owner, selection: Selection, entry: Entry, update: number, date: number) {
+export async function createDraft(owner: Owner, selection: Selection, entry: Entry, update: number, date: number,
+    favorite?: Draft['favorite']) {
     const expiresAt = date + lifetime
     const now = Math.floor(Date.now() / 1000)
     if (date > now + 30 || expiresAt <= now) return null
     const redis = getRedis()
     const id = randomBytes(16).toString('base64url')
-    const draft: Draft = { ...selection, context: selection, update, entry, id, revision: 0, state: 'pending', expiresAt }
+    const draft: Draft = { ...selection, context: selection, update, entry, favorite, id, revision: 0, state: 'pending', expiresAt }
     const key = prefix(owner)
     // Only the winner may issue buttons for this Telegram update.
     const claimed = await redis.set(key + 'update:' + update, id, { NX: true, EXAT: expiresAt })
@@ -50,7 +52,7 @@ const replaceIfCurrent = `
     return 1
 `
 
-type Choice = Selection & { choices?: number[], context?: Selection }
+type Choice = Selection & { choices?: number[], context?: Selection, entry?: Entry }
 
 export async function transition(owner: Owner, draft: Draft, action: Choice | 'processing' | 'done' | 'cancelled') {
     if (draft.state !== (action === 'done' ? 'processing' : 'pending')) return null

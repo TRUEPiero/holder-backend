@@ -4,6 +4,7 @@ import { EntityData, Step } from '../types';
 import { I18nFlavor } from '@grammyjs/i18n';
 
 export type SessionData = {
+    favorites?: import('../favorites/state').Menu
     daily?: { projectId: number, revision: number, nonce: string, time: string, zone: string, editing: boolean, preview?: boolean }
     user_id: number
     project_id: number

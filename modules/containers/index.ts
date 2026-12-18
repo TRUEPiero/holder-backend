@@ -23,6 +23,7 @@ import { TransactionTagRepository } from "../project/src/modules/transaction/rep
 import { TransactionTagService } from "../project/src/modules/transaction/services/tag";
 
 import { TransactionRepository } from "../project/src/modules/transaction/repositories/transaction";
+import { FavoriteService } from '../project/src/modules/favorites/service'
 import { CatalogService } from '../project/src/modules/transaction/classification/catalog'
 import { TransactionService } from "../project/src/modules/transaction/services/transaction";
 import { TransferService } from "../project/src/modules/transaction/services/transfer";
@@ -146,6 +147,7 @@ export const container = {
     cashboxService,
     budgetService,
     transactionService,
+    favorites: new FavoriteService(projectService),
     catalog: new CatalogService(projectService),
     transactionTagService,
     transferService,

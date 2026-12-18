@@ -1,3 +1,4 @@
+import { conflict, read, validateKey } from '../../favorites/repository'
 import { normalize, resolveSelection, type Selection } from '../classification/selection'
 import { updateClassification } from '../classification/update'
 import { invalid } from '../classification/transaction'
@@ -36,6 +37,48 @@ export class TransferService {
         return leg
     }
 
+    async applyFavorite(projectId: number, id: number, user: UserEntity,
+        input: { version: number, amount?: string }, key: string) {
+        await this.projectService.authorize(projectId, user, [
+            'project:read','cashbox:read','transaction:read','transaction:create'
+        ])
+        validateKey(key)
+        const { version } = input
+        const amount = input.amount === undefined ? null : new Money(input.amount).get()
+        const userId = user.getId()
+        const scope = { projectId, userId }
+        const command = ['favorite', projectId, id, version, amount?.toFixed() ?? null]
+        const [leg] = await this.execute(projectId, userId, key, command, async tx => {
+            // Serialize new purchases with edits and deletion without consuming a version.
+            const locked = await tx.favoriteTransaction.updateMany({
+                where: { ...scope, id, version, deletedAt: null }, data: { version }
+            })
+            if (!locked.count) {
+                const own = await tx.favoriteTransaction.count({ where: { ...scope, id } })
+                if (!own) throw new NotFoundError('FAVORITE')
+                throw conflict()
+            }
+            const favorite = await read(tx, scope, id)
+            if (!favorite.available) throw conflict()
+            if (favorite.categoryId !== null) {
+                const category = await tx.category.updateMany({
+                    where: { projectId, id: favorite.categoryId, archivedAt: null }, data: { archivedAt: null }
+                })
+                if (!category.count) throw conflict()
+            }
+            try {
+                return await this.writePayment(tx, projectId, userId, favorite.cashboxId, {
+                    kind: favorite.type, destination: null, description: favorite.description,
+                    amount: amount ?? new Money(favorite.amount).get(), selection: normalize(favorite)
+                })
+            } catch (error) {
+                if (error instanceof NotFoundError) throw conflict()
+                throw error
+            }
+        })
+        return leg
+    }
+
     private async post(projectId: number, cashboxId: number, request: ParamsBetween | ParamsExternal, user: UserEntity, key?: string) {
         await this.projectService.authorize(projectId, user, 'transaction:create')
         const amount = new Money(request.amount).get()
@@ -48,25 +91,39 @@ export class TransferService {
         const command: unknown[] = [kind, projectId, cashboxId, destination, amount.toFixed(), description, request.tag?.id, request.tag?.title]
         // Keep fingerprints of legacy commands stable across deployment.
         if (selection.tagIds !== undefined || selection.categoryId !== undefined) command.push(selection)
-        return this.execute(projectId, authorId, key, command, async tx => {
-            const ids = destination === null ? [cashboxId] : [cashboxId, destination]
-            await this.lockAccounts(tx, projectId, ids)
-            const classification = await resolveSelection(tx, projectId, selection)
-            const tag = await this.getFirstTagOrCreate(tx, projectId, request.tag)
-            const legs: Leg[] = []
-            for (const id of ids) {
-                const type = kind === 'income' || id === destination ? 'income' : 'expense'
-                legs.push(await this.write(tx, {
-                    cashboxId: id, amount, type, authorId, description,
-                    tagId: tag?.id ?? null, ...classification
-                }))
-            }
-            await tx.transfer.create({ data: {
-                expenseId: legs.find(leg => leg.type === 'expense')?.id,
-                incomeId: legs.find(leg => leg.type === 'income')?.id
-            } })
-            return legs
-        })
+        return this.execute(projectId, authorId, key, command, tx =>
+            this.writePayment(tx, projectId, authorId, cashboxId, {
+                destination, kind, amount, description, selection, tag: request.tag
+            }))
+    }
+
+    private async writePayment(tx: PrismaTxClient, projectId: number, authorId: number, cashboxId: number,
+        payment: {
+            destination: number | null
+            kind: 'income' | 'expense' | 'transfer'
+            amount: Prisma.Decimal
+            description: string | null
+            selection: Selection
+            tag?: ParamsExternal['tag']
+        }) {
+        const { destination, kind, amount, description, selection } = payment
+        const ids = destination === null ? [cashboxId] : [cashboxId, destination]
+        await this.lockAccounts(tx, projectId, ids)
+        const classification = await resolveSelection(tx, projectId, selection)
+        const tag = await this.getFirstTagOrCreate(tx, projectId, payment.tag)
+        const legs: Leg[] = []
+        for (const id of ids) {
+            const type = kind === 'income' || id === destination ? 'income' : 'expense'
+            legs.push(await this.write(tx, {
+                cashboxId: id, amount, type, authorId, description,
+                tagId: tag?.id ?? null, ...classification
+            }))
+        }
+        await tx.transfer.create({ data: {
+            expenseId: legs.find(leg => leg.type === 'expense')?.id,
+            incomeId: legs.find(leg => leg.type === 'income')?.id
+        } })
+        return legs
     }
 
     async cancelTransaction(transactionId: number, user: UserEntity, cashboxId: number, projectId: number, key?: string) {
@@ -125,6 +182,8 @@ export class TransferService {
 
     private async execute(projectId: number, authorId: number, key: string | undefined, command: unknown[], action: (tx: PrismaTxClient) => Promise<Leg[]>) {
         if (key !== undefined && !/^[!-~]{1,128}$/.test(key)) throw new AppError('INVALID_KEY', 422)
+        // A space cannot appear in a validated external key.
+        if (command[0] === 'favorite') key = 'favorite ' + key
         const fingerprint = createHash('sha256').update(JSON.stringify(command)).digest('hex')
         return db.$transaction(async tx => {
             if (key) {

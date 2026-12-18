@@ -116,7 +116,7 @@ quickEntry.callbackQuery(/^qe:([\w-]{22}):(\d+):(confirm|cancel|change|projects|
     const [, id, revision, action] = ctx.match
     await respond(ctx, async () => {
         const draft = await readDraft(owner, id)
-        if (!draft || draft.revision !== Number(revision) || draft.state === 'cancelled')
+        if (!draft || draft.favorite || draft.revision !== Number(revision) || draft.state === 'cancelled')
             return 'quick-stale'
         const current = selection(ctx)
         if (current.projectId !== draft.context.projectId || current.cashboxId !== draft.context.cashboxId)

@@ -50,6 +50,7 @@ enum PermissionSetting {
 }
 
 model User {
+  favorites FavoriteTransaction[]
   dailySubscriptions DailySubscription[]
   sessionVersion Int @default(0)
   id       Int        @id @default(autoincrement())
@@ -92,6 +93,7 @@ model RegisterVerify {
 }
 
 model Project {
+  favorites FavoriteTransaction[]
   dailySubscriptions DailySubscription[]
   tags TransactionTag[]
   categories Category[]
@@ -200,6 +202,8 @@ model ProjectInvite {
 }
 
 model Cashbox {
+  favorites FavoriteTransaction[]
+  @@unique([projectId, id])
   archivedAt DateTime?
   id          Int     @id @default(autoincrement())
   title       String
@@ -280,6 +284,7 @@ model Transaction {
 }
 
 model TransactionTag {
+  favorites FavoriteTag[]
   id    Int    @id @default(autoincrement())
   title String
   projectId Int?
@@ -471,6 +476,7 @@ model JobRun {
 }
 
 model Category {
+  favorites FavoriteTransaction[]
   id Int @id @default(autoincrement())
   projectId Int
   project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
@@ -564,4 +570,43 @@ model DailyDelivery {
   @@index([status, nextAttemptAt])
   @@index([status, leaseUntil])
   @@map("daily_delivery")
+}
+
+model FavoriteTransaction {
+  id Int @id @default(autoincrement())
+  userId Int
+  projectId Int
+  cashboxId Int
+  categoryId Int?
+  title String @db.VarChar(80)
+  type TransactionType
+  amount Decimal @db.Decimal(65,30)
+  description String? @db.VarChar(500)
+  version Int @default(0)
+  deletedAt DateTime?
+  createKey String
+  fingerprint String
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  cashbox Cashbox @relation(fields: [projectId, cashboxId], references: [projectId, id], onDelete: Restrict)
+  category Category? @relation(fields: [projectId, categoryId], references: [projectId, id], onDelete: Restrict)
+  tags FavoriteTag[]
+
+  @@unique([userId, projectId, createKey])
+  @@unique([projectId, id])
+  @@index([userId, projectId, deletedAt, id])
+  @@map("favorite_transaction")
+}
+
+model FavoriteTag {
+  projectId Int
+  favoriteId Int
+  tagId Int
+  position Int
+  favorite FavoriteTransaction @relation(fields: [projectId, favoriteId], references: [projectId, id], onDelete: Restrict)
+  tag TransactionTag @relation(fields: [projectId, tagId], references: [projectId, id], onDelete: Restrict)
+
+  @@id([favoriteId, tagId])
+  @@unique([favoriteId, position])
+  @@map("favorite_tag")
 }
