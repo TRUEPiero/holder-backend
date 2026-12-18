@@ -151,12 +151,17 @@ test('S09–S11 role changes and mixed account selections', async () => {
         await db.projectMember.update({ where: { id: member.id }, data: { roleId: standard.id } })
         const response = await request(id, period, session)
         expect(await response.json()).toEqual({ data: await check() })
+        expect(await (await analytics(id, period, session)).json()).toEqual(await (await analytics(id)).json())
     }
     await db.projectMember.update({ where: { id: member.id }, data: { isDeleted: true } })
     expect((await request(id, period, session)).status).toBe(403)
+    expect((await analytics(id, period, session)).status).toBe(403)
+    await expect(container.financialAnalytics.get(actor, parseAnalytics(String(id), { start, end })))
+        .rejects.toThrow('ACCESS_DENIED')
     expect((await request(id, period + '&includeClassification=true', session)).status).toBe(403)
     await expect(check()).rejects.toThrow('ACCESS_DENIED')
     for (const other of [foreign.id, 2147483647]) {
+        expect((await analytics(id, period + '&cashboxIds=' + own.id + ',' + other)).status).toBe(404)
         const response = await request(id, period + '&cashboxIds=' + own.id + ',' + other)
         expect(response.status).toBe(404)
         expect(await response.json()).toMatchObject({ code: 'CASHBOX_NOT_FOUND' })
@@ -261,6 +266,8 @@ test('S09 verified Telegram identity and HTTP share the same summary', async () 
     const a = await account(id, 'A')
     await external(id, a.id, 'income', '25')
     const summary = await container.projectSummaryService.get(actor, parseSummary(String(id), { start, end }))
+    const report = await container.financialAnalytics.get(actor, parseAnalytics(String(id), { start, end }))
+    expect(await (await analytics(id)).json()).toEqual({ data: report })
     expect(await (await request(id)).json()).toEqual({ data: summary })
 })
 
@@ -455,4 +462,204 @@ test('C18 many distinct tag sets use bounded batches', async () => {
     expect(result.expense).toBe('1001')
     expect(result.expensesByAllTags).toHaveLength(1002)
     expect(result.expensesByAllTags?.find(group => group.tagId === main.id)?.amount).toBe('1001')
+})
+
+const { parseAnalytics } = await import('../modules/project/src/modules/project/analytics/contract')
+const analyticsRepository = await import('../modules/project/src/modules/project/analytics/repository')
+
+test('F05 F11 external totals match summary after reversals, transfers and closure', async () => {
+    const { id } = await project()
+    const a = await account(id, 'A')
+    const b = await account(id, 'B')
+    const house = await container.catalog.create(id, user, { title: 'Home' })
+    const child = await container.catalog.create(id, user, { title: 'Repair', parentId: house.id })
+    const tagIds = []
+    for (const name of ['Family', 'Trip']) tagIds.push((await container.catalog.tag(id, user, name)).id)
+    const old = await transfers.transferWithExternal(id, a.id, {
+        type: 'expense', amount: '10', categoryId: child.id, tagIds
+    }, user)
+    await container.catalog.update(id, child.id, user, { archived: true })
+    await transfers.cancelTransaction(old.id, user, a.id, id)
+    await db.transaction.updateMany({ where: { cashboxId: a.id }, data: { createdAt: new Date(start) } })
+    await db.transaction.update({ where: { id: old.id }, data: { createdAt: new Date('2025-10-31T12:00Z') } })
+    const range = parseAnalytics(String(id), { start, end: '2025-11-02T23:59:59.999Z' })
+    const read = () => db.$transaction(tx => analyticsRepository.spending(tx, range))
+    const refundReport = await analytics(id, 'start=' + start + '&end=' + range.end.toISOString())
+    expect(await refundReport.json()).toMatchObject({ data: {
+        comparison: { categories: [{ categoryId: child.id, delta: '-20', changePercent: '-200' }] },
+        metrics: { averageCheck: null, dailyExpense: '-5', savingsRatePercent: null }
+    } })
+    expect((await read()).comparison.categories).toMatchObject([
+        { categoryId: child.id, parentId: house.id, delta: '-20', changePercent: '-200' }
+    ])
+    await external(id, b.id, 'income', '200')
+    const income = await external(id, b.id, 'income', '90')
+    const purchase = await external(id, b.id, 'expense', '40')
+    await external(id, b.id, 'expense', '60')
+    for (const leg of [income, purchase]) await transfers.cancelTransaction(leg.id, user, b.id, id)
+    await transfers.transferMoneyBetweenCashbox(id, b.id, { amount: '5', to: a.id }, user)
+    await db.transaction.updateMany({ where: { cashboxId: b.id }, data: { createdAt: new Date(start) } })
+    await container.cashboxService.delete(b.id, user, id)
+    const selected = { ...range, cashboxIds: [b.id] }
+    const result = await db.$transaction(tx => analyticsRepository.spending(tx, selected))
+    const query = 'start=' + start + '&end=' + selected.end.toISOString() + '&cashboxIds=' + b.id
+    expect(await (await analytics(id, query)).json()).toMatchObject({ data: result })
+    const summary = await container.projectSummaryService.get(user, selected)
+    expect(result.comparison.expense.current).toBe(summary.expense)
+    expect(result.metrics).toEqual({ averageCheck: '50', dailyExpense: '30', savingsRatePercent: '70' })
+})
+
+test('F07–F10 every daily point matches I01 across opening, closure and reversal', async () => {
+    const { id } = await project()
+    const range = parseAnalytics(String(id), { start, end: '2025-11-04T12:00:00Z' })
+    const read = (cashboxIds?: number[]) =>
+        db.$transaction(tx => analyticsRepository.dailyBalances(tx, { ...range, cashboxIds }))
+    expect((await read()).map(row => row.balance)).toEqual(['0', '0', '0', '0'])
+    const a = await account(id, 'A', '100')
+    const b = await account(id, 'B')
+    await db.cashbox.create({ data: {
+        projectId: id, title: 'Temporary', balance: '40', createdAt: range.points[1], archivedAt: range.points[2]
+    } })
+    const pair = await transfers.transferMoneyBetweenCashbox(id, a.id, { amount: 30, to: b.id }, user)
+    const refund = await transfers.cancelTransaction(pair[0].id, user, a.id, id)
+    for (const [index, legs] of [pair, refund].entries()) {
+        await db.transaction.updateMany({
+            where: { id: { in: legs.map(leg => leg.id) } }, data: { createdAt: range.points[index] }
+        })
+    }
+    await external(id, a.id, 'expense', '30', range.end.toISOString())
+    await external(id, a.id, 'expense', '20', '2025-11-04T12:01:00Z')
+    const all = await read()
+    const query = 'start=' + start + '&end=' + range.end.toISOString()
+    const selected = await analytics(id, query + '&cashboxIds=' + a.id)
+    expect(await selected.json()).toMatchObject({ data: { dailyBalances: await read([a.id]) } })
+    expect(await (await analytics(id, query)).json()).toMatchObject({ data: { dailyBalances: all } })
+    expect(all.map(row => row.balance)).toEqual(['100', '140', '100', '70'])
+    expect((await read([a.id])).map(row => row.balance)).toEqual(['70', '100', '100', '70'])
+    for (const row of all) {
+        const summary = await container.projectSummaryService.get(user, { ...range, end: new Date(row.asOf) })
+        expect(row.balance).toBe(summary.balance)
+        expect(row.cashboxes).toEqual(summary.cashboxes)
+    }
+})
+
+function analytics(id: number, query = period, session = cookie) {
+    return api.handle(new Request('http://localhost/project/' + id + '/analytics?' + query, {
+        headers: { cookie: session }
+    }))
+}
+
+test('F01–F04 F10 F12–F15 HTTP contract, comparison and invalid filters', async () => {
+    const { id } = await project()
+    const instant = 'start=' + start + '&end=' + start
+    const response = await analytics(id, instant)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    const previous = '2025-10-31T23:59:59.999Z'
+    expect(await response.json()).toEqual({ data: {
+        projectId: id, start, end: start,
+        comparison: {
+            start: previous, end: previous, categories: [],
+            expense: { current: '0', previous: '0', delta: '0', changePercent: null }
+        },
+        dailyBalances: [{ date: '2025-11-01', asOf: start, balance: '0', cashboxes: [] }],
+        metrics: { averageCheck: null, dailyExpense: '0', savingsRatePercent: null }
+    } })
+    const a = await account(id, 'A')
+    await external(id, a.id, 'income', '2')
+    await external(id, a.id, 'expense', '3.125')
+    const manual = instant + '&compareStart=2025-10-26T00:00:00Z&compareEnd=' + start
+    expect(await (await analytics(id, manual)).json()).toMatchObject({ data: {
+        comparison: { expense: { current: '3.125', previous: '3.125', delta: '0', changePercent: '0' } },
+        metrics: { averageCheck: '3.13', dailyExpense: '3.13', savingsRatePercent: '-56.25' }
+    } })
+    for (const bad of ['', instant + '&compareEnd=' + start, instant + '&cashboxIds=1,1',
+        'start=2024-01-01T00:00:00Z&end=2025-01-01T00:00:00Z'])
+        expect((await analytics(id, bad)).status).toBe(422)
+    expect((await analytics(id, period, '')).status).toBe(401)
+    const docs = await api.handle(new Request('http://localhost/swagger/json'))
+    const schema = await docs.json() as { paths: Record<string, unknown> }
+    const route = JSON.stringify(schema.paths['/project/{pid}/analytics'])
+    for (const field of ['compareStart', 'compareEnd', 'comparison', 'dailyBalances', 'metrics'])
+        expect(route).toContain(field)
+})
+
+test('F16 F17 one snapshot, safe repeat and no partial report', async () => {
+    const { id } = await project()
+    const a = await account(id, 'A')
+    await external(id, a.id, 'income', '200')
+    const read = async () => (await analytics(id)).json()
+    const before = await read()
+    const original = analyticsRepository.dailyBalances
+    const hook = spyOn(analyticsRepository, 'dailyBalances').mockImplementationOnce(async (tx, filter) => {
+        await external(id, a.id, 'expense', '50')
+        return original(tx, filter)
+    })
+    try {
+        expect(await read()).toEqual(before)
+        expect(hook).toHaveBeenCalledTimes(1)
+    } finally { hook.mockRestore() }
+    const counts = () => Promise.all([
+        db.transaction.count(), db.balanceEvent.count(), db.ledgerRequest.count(), db.jobRun.count(),
+        db.cashbox.findUniqueOrThrow({ where: { id: a.id }, select: { balance: true } })
+    ])
+    const baseline = await counts()
+    const after = await read()
+    expect(after).toMatchObject({ data: {
+        comparison: { expense: { current: '50' } }, metrics: { savingsRatePercent: '75' }
+    } })
+    expect(await read()).toEqual(after)
+    const failure = spyOn(analyticsRepository, 'dailyBalances').mockRejectedValueOnce(new Error('test read failure'))
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+        const response = await analytics(id)
+        expect(response.status).toBe(500)
+        expect(await response.json()).toEqual({ code: 'INTERNAL_ERROR', description: 'Unexpected error' })
+    } finally {
+        failure.mockRestore()
+        log.mockRestore()
+    }
+    expect(await counts()).toEqual(baseline)
+})
+
+test('F04 F06 F16 category changes affect only subsequent reports', async () => {
+    const { id } = await project()
+    const a = await account(id, 'A')
+    const food = await container.catalog.create(id, user, { title: 'Food' })
+    const trip = await container.catalog.create(id, user, { title: 'Trip' })
+    const previous = '2025-10-31T12:00:00Z'
+    const old = await external(id, a.id, 'expense', '80', previous)
+    await external(id, a.id, 'expense', '20', previous)
+    const current = await external(id, a.id, 'expense', '100')
+    const recent = await external(id, a.id, 'expense', '30')
+    const assign = (tid: number, categoryId: number, version = 0) =>
+        transfers.classify(id, a.id, tid, user, { version, categoryId })
+    await assign(old.id, food.id)
+    await assign(current.id, food.id)
+    await assign(recent.id, trip.id)
+    const original = analyticsRepository.spending
+    const hook = spyOn(analyticsRepository, 'spending').mockImplementationOnce(async (tx, filter) => {
+        await assign(current.id, trip.id, 1)
+        return original(tx, filter)
+    })
+    try {
+        expect(await (await analytics(id)).json()).toMatchObject({ data: { comparison: {
+            expense: { delta: '30', changePercent: '30' },
+            categories: [
+                { categoryId: food.id, delta: '20', changePercent: '25' },
+                { categoryId: trip.id, delta: '30', changePercent: null },
+                { categoryId: null, delta: '-20', changePercent: '-100' }
+            ]
+        } } })
+    } finally { hook.mockRestore() }
+    expect(await (await analytics(id)).json()).toMatchObject({ data: { comparison: {
+        categories: [{ current: '0' }, { current: '130' }, { current: '0' }]
+    } } })
+    const earlier = await external(id, a.id, 'expense', '30', '2025-09-30T12:00:00Z')
+    const [refund] = await transfers.cancelTransaction(earlier.id, user, a.id, id)
+    await db.transaction.update({ where: { id: refund.id }, data: { createdAt: new Date('2025-10-30T12:00:00Z') } })
+    const manual = period + '&compareStart=2025-10-30T00:00:00Z&compareEnd=2025-10-30T23:59:59Z'
+    expect(await (await analytics(id, manual)).json()).toMatchObject({ data: {
+        comparison: { expense: { previous: '-30', current: '130', delta: '160', changePercent: null } }
+    } })
 })

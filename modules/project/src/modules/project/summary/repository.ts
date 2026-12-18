@@ -8,7 +8,7 @@ type Balances = Pick<Summary, 'balance' | 'cashboxes'>
 type Turnover = Pick<Summary, 'income' | 'expense' | 'net' | 'operationCount' | 'expensesByTag' |
     'expensesByCategory' | 'expensesByAllTags'>
 
-function selectedAccounts({ projectId, cashboxIds }: SummaryFilter): Prisma.CashboxWhereInput {
+export function selectedAccounts({ projectId, cashboxIds }: SummaryFilter): Prisma.CashboxWhereInput {
     return { projectId, id: cashboxIds ? { in: cashboxIds } : undefined }
 }
 
@@ -56,7 +56,7 @@ const externalIncome: Prisma.TransactionWhereInput = {
     ]
 }
 
-const externalExpense: Prisma.TransactionWhereInput = {
+export const externalExpense: Prisma.TransactionWhereInput = {
     OR: [
         { type: 'expense', cancelTransferIncome: null, transferExpense: null },
         { transferExpense: { incomeId: null } },
@@ -92,7 +92,7 @@ function addAmount(target: Amounts, id: number | null, amount: Prisma.Decimal) {
     target.set(id, amount.plus(target.get(id) ?? 0))
 }
 
-async function categoryGroups(tx: Client, projectId: number, where: Prisma.TransactionWhereInput) {
+export async function categoryGroups(tx: Client, projectId: number, where: Prisma.TransactionWhereInput) {
     const rows = await tx.transaction.groupBy({
         by: ['categoryId', 'type'], where, _sum: { amount: true }, orderBy: { categoryId: 'asc' }
     })
@@ -144,17 +144,29 @@ async function allTagGroups(tx: Client, projectId: number, where: Prisma.Transac
     return groups.sort((a, b) => (a.tagId ?? Infinity) - (b.tagId ?? Infinity))
 }
 
-export async function turnover(tx: Client, filter: SummaryFilter): Promise<Turnover> {
-    const period = {
-        cashbox: selectedAccounts(filter),
-        createdAt: { gte: filter.start, lte: filter.end }
-    }
+export async function incomeTotals(tx: Client, period: Prisma.TransactionWhereInput) {
     const incomes = await tx.transaction.groupBy({
         by: ['type'],
         where: { ...period, ...externalIncome },
         _sum: { amount: true },
         _count: true
     })
+    let income = new Decimal(0)
+    let count = 0
+    for (const row of incomes) {
+        const amount = row._sum.amount ?? 0
+        income = row.type === 'income' ? income.plus(amount) : income.minus(amount)
+        count += row._count
+    }
+    return { income, count }
+}
+
+export async function turnover(tx: Client, filter: SummaryFilter): Promise<Turnover> {
+    const period = {
+        cashbox: selectedAccounts(filter),
+        createdAt: { gte: filter.start, lte: filter.end }
+    }
+    const { income, count } = await incomeTotals(tx, period)
     const expenses = await tx.transaction.groupBy({
         by: ['tagId', 'type'],
         where: { ...period, ...externalExpense },
@@ -164,14 +176,8 @@ export async function turnover(tx: Client, filter: SummaryFilter): Promise<Turno
     })
 
     const amounts = new Map<number | null, Prisma.Decimal>()
-    let operationCount = 0
-    let income = new Decimal(0)
+    let operationCount = count
     let expense = new Decimal(0)
-    for (const row of incomes) {
-        const amount = row._sum.amount ?? 0
-        income = row.type === 'income' ? income.plus(amount) : income.minus(amount)
-        operationCount += row._count
-    }
     for (const row of expenses) {
         const amount = new Decimal(row._sum.amount ?? 0)
         const signed = row.type === 'expense' ? amount : amount.negated()

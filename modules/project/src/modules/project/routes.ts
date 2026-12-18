@@ -1,3 +1,4 @@
+import { analyticsSchema, parseAnalytics } from './analytics/contract'
 import { parseSummary, summarySchema } from './summary/contract'
 import {Elysia} from 'elysia';
 import { deriveUser } from '@plugins/deriveUser';
@@ -20,6 +21,12 @@ export const ProjectController = new Elysia({
     const project = await projectService.authorize(pid, user, 'project:read');
     return {data: project.response()}
 }, schema.detail)
+
+.get('/:pid/analytics', async ({ params, query, user, set }) => {
+    set.headers['cache-control'] = 'private, no-store'
+    const filter = parseAnalytics(params.pid, query)
+    return { data: await container.financialAnalytics.get(user, filter) }
+}, analyticsSchema)
 
 .get('/:pid/summary', async ({ params, query, user, set }) => {
     set.headers['cache-control'] = 'private, no-store'

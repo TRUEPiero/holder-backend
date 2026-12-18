@@ -1,4 +1,5 @@
 import db from '@common/prisma'
+import { FinancialAnalyticsService } from '../project/src/modules/project/analytics/service'
 import { ProjectSummaryService } from '../project/src/modules/project/summary/service'
 import { Confirmations } from '../user/src/common/services/confirmation'
 import { DirectoryService } from "@services/DirectoryService";
@@ -141,6 +142,7 @@ export const container = {
     registerService,
     projectService,
     projectSummaryService,
+    financialAnalytics: new FinancialAnalyticsService(db),
     cashboxService,
     budgetService,
     transactionService,
