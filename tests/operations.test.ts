@@ -78,3 +78,56 @@ test('T19/T26 dialog isolation, expiration and menu', async () => {
     expect(menu).not.toMatch(/member_delete|member_set_role|transaction_repeat|user_settings/)
     expect(menu).toContain('transaction_delete')
 })
+
+test('B09 retention fences replay and preserves leases, retries and the 90-day boundary', async () => {
+    const { jobService } = await import('../modules/containers/jobs')
+    const job = crypto.randomUUID()
+    const now = new Date()
+    const boundary = new Date(+now - 90 * 86400000)
+    const old = new Date(+boundary - 1000)
+    const retry = new Date(+old - 2000)
+    const active = new Date(+old - 1000)
+    const leaseUntil = new Date(0)
+    await db.jobRun.createMany({ data: [
+        { job, period: old, leaseUntil, completedAt: old },
+        { job, period: boundary, leaseUntil, completedAt: boundary },
+        { job, period: retry, leaseUntil },
+        { job, period: active, leaseUntil: new Date(+now + 60000) }
+    ] })
+    const prune = () => jobService.pruneCompleted(now)
+    await Promise.all([prune(), prune()])
+    expect(await db.jobRun.count({ where: { job } })).toBe(3)
+    expect(await db.jobRetention.findUnique({ where: { job } })).toMatchObject({ through: old })
+    const calls: Date[] = []
+    const run = (period: Date) => jobService.runPeriod(job, period, {
+        async execute() { calls.push(period) }
+    })
+    await Promise.all([run(old), run(old), run(active), run(boundary)])
+    expect(calls).toEqual([])
+    await run(retry)
+    await run(now)
+    expect(calls).toEqual([retry, now])
+    expect(await db.jobRun.count({ where: { job, period: old } })).toBe(0)
+})
+
+test('B10 concurrent readiness requests share a hung probe and recover', async () => {
+    const { health } = await import('../src/plugins/health')
+    let calls = 0
+    const blocked = Promise.withResolvers<void>()
+    const app = health([async () => {
+        if (++calls === 1) await blocked.promise
+    }])
+    const get = (probe = 'ready') => app.handle(new Request('http://localhost/health/' + probe))
+    const start = performance.now()
+    const requests = Array.from({ length: 20 }, () => get())
+    expect((await get('live')).status).toBe(200)
+    const responses = await Promise.all(requests)
+    expect(responses.every(response => response.status === 503)).toBe(true)
+    expect(performance.now() - start).toBeLessThan(3500)
+    expect((await get()).status).toBe(503)
+    expect(calls).toBe(1)
+    blocked.resolve()
+    await Bun.sleep(10)
+    expect((await get()).status).toBe(200)
+    expect(calls).toBe(2)
+}, 6000)

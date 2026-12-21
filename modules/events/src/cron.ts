@@ -1,3 +1,4 @@
+import { jobService } from '../../containers/jobs'
 import { cron } from 'bun'
 import { container } from '../../containers'
 import { runPeriod, retryDue } from './jobs'
@@ -44,6 +45,7 @@ export async function initCron() {
     const delay = positiveInt('SCHEDULE_REFRESH_SECONDS', 60) * 1000
     async function tick() {
         await refresh().catch(report)
+        await jobService.pruneCompleted(new Date()).catch(() => console.warn('[cron] PRUNE_FAILED'))
         setTimeout(tick, delay).unref()
     }
     await tick()

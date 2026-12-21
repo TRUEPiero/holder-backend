@@ -59,7 +59,7 @@ scene.label('rename_item').step(async(ctx) => {
         await render(ctx, step, true);
 
     }catch(err){
-        console.log(err)
+        console.error('[bot] itemRename REQUEST_FAILED')
         await ctx.reply('Ошибка при обновлении. Обратитесь в сл. под.');
     }
 

@@ -45,7 +45,7 @@ export const schema = {
         })),
         detail: {
             tags: ['Транзации'],
-            description: 'Получить операции счета'
+            description: 'История счёта. Для длинной истории используйте paged=true и передавайте nextCursor как cursor с теми же фильтрами до null. Без параметров пагинации возвращается вся история.'
         }
     },
     getTags: {

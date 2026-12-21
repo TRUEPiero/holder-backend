@@ -1,3 +1,4 @@
+import type { Transactions } from '../../../src/repositories/transactions'
 import { cron } from 'bun'
 import type { Prisma } from '@prisma/client'
 import type { JobService } from '../../events/src/job-service'
@@ -7,10 +8,16 @@ import { calendar } from './calendar'
 const job = 'daily-financial-summary'
 
 export class DailyQueue {
-    constructor(private readonly repo: QueueRepository, private readonly jobs: JobService) {}
+    constructor(
+        private readonly repo: QueueRepository,
+        private readonly jobs: JobService,
+        private readonly transactions: Transactions
+    ) {}
 
     async plan(tx: Prisma.TransactionClient, now: Date) {
         const due = await this.repo.due(tx, now)
+        const oldest = due[0]?.nextRunAt
+        if (oldest) console.info('[daily] planning', due.length, 'lagMs', +now - +oldest)
         for (const sub of due) {
             const { id, revision, localTime, nextRunAt } = sub
             const local = calendar(sub.zone)
@@ -20,12 +27,20 @@ export class DailyQueue {
             const { reportDate, expiresAt } = local.window(now)
             await this.repo.enqueue(tx, id, revision, reportDate, expiresAt, local.today(now, localTime))
         }
+        return due.length
     }
 
     async schedule(now: Date) {
-        const handler = { execute: (tx: Prisma.TransactionClient) => this.plan(tx, now) }
+        let count = 0
+        const handler = { execute: async (tx: Prisma.TransactionClient) => {
+            count = await this.plan(tx, now)
+        } }
         await this.jobs.runPeriod(job, new Date(Math.floor(+now / 60000) * 60000), handler)
         await this.jobs.retryDue(job, handler)
+        // Each commit advances nextRunAt. A restart can pick up the remainder.
+        for (let batch = 1; count > 0 && batch < 12; batch++) {
+            count = await this.transactions.run(tx => this.plan(tx, now))
+        }
     }
 
     startPlanner() {

@@ -116,7 +116,10 @@ export class RecurringRunner {
             execute: async tx => { batch = await this.repo.due(tx, now) }
         })
         // A crash after planning leaves nextStart due for the following minute.
-        for (const due of batch) await this.process(due, now)
+        for (let page = 0; batch.length && page < 3; page++) {
+            if (page > 0) batch = await this.transactions.run(tx => this.repo.due(tx, now))
+            for (const due of batch) await this.process(due, now)
+        }
     }
 
     start() {

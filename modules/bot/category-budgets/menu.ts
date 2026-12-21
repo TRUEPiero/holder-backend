@@ -54,7 +54,7 @@ categoryBudgets.callbackQuery(/^cb:(\d+):(\d+)(?::(\d+))?$/, async ctx => {
         await ctx.editMessageText(lines.join('\n'), { reply_markup: keyboard })
         await ctx.answerCallbackQuery()
     } catch (error) {
-        console.warn('[category-budget]', error instanceof Error ? error.name : 'unknown', Date.now() - started)
+        console.warn('[category-budget]', 'REQUEST_FAILED', Date.now() - started)
         await reject()
     }
 })

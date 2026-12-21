@@ -582,7 +582,16 @@ model JobRun {
   lastError String?
 
   @@id([job, period])
+  @@index([job, completedAt, period])
+  @@index([completedAt, job, period])
   @@map("job_run")
+}
+
+model JobRetention {
+  job String @id
+  through DateTime?
+
+  @@map("job_retention")
 }
 
 model BudgetSubscription {

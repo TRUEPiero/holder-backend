@@ -28,6 +28,11 @@ export class JobService {
         }
     }
 
+    async pruneCompleted(now: Date) {
+        const cutoff = new Date(+now - 90 * 86_400_000)
+        return this.transactions.run(tx => this.repo.prune(tx, cutoff))
+    }
+
     async retryDue(job: string, handler: EventHandler) {
         const due = await this.repo.due(job, max)
         for (const { period } of due) await this.runPeriod(job, period, handler)

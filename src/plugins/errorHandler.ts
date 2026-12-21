@@ -1,11 +1,22 @@
 import { AppError } from "@common/errors";
 
-export const errorHandler = async ({ error, code, set }: any) => {
+function validationDescription(error: unknown) {
+    if (typeof error === 'object' && error && 'type' in error) {
+        switch (error.type) {
+            case 'body': return 'Invalid request body'
+            case 'query': return 'Invalid query parameters'
+            case 'params': return 'Invalid path parameters'
+        }
+    }
+    return 'Invalid request data'
+}
+
+export const errorHandler = async ({ error, code, set }: { error: unknown, code: unknown, set: { status?: unknown } }) => {
     if (code === 'VALIDATION') {
       set.status = 422
       return {
         code: 'VALIDATION_ERROR',
-        description: error.message
+        description: validationDescription(error)
       }
     };
 
@@ -25,7 +36,7 @@ export const errorHandler = async ({ error, code, set }: any) => {
       };
     }
 
-    console.error(error);
+    console.error('[http] INTERNAL_ERROR');
 
     set.status = 500;
     return {

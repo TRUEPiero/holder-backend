@@ -87,7 +87,7 @@ scene.label('confirm_edit').step(async(ctx) => {
 
         await render(ctx, step, true);
     }catch(err) {
-        console.error('Error while update setting:', JSON.stringify(err));
+        console.error('[bot] settingEdit REQUEST_FAILED');
 
         await ctx.reply('Ошибка при обновлении. Обратитесь в сл. под.');
     }

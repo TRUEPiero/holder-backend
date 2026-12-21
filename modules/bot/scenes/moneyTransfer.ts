@@ -168,7 +168,7 @@ scene.label('create_transfer').step(async(ctx) => {
 
         await render(ctx, step, true)
     } catch (error) {
-        console.log(error);
+        console.error('[bot] moneyTransfer REQUEST_FAILED');
         await ctx.reply('Ошибка при создании. Обратитесь в сл. под.');
     }
     

@@ -20,7 +20,7 @@ function titleOf(input: string) {
     return title
 }
 
-export function categoryView({ id, title, parentId, archivedAt }: Category) {
+export function categoryView({ id, title, parentId, archivedAt }: Pick<Category, 'id' | 'title' | 'parentId' | 'archivedAt'>) {
     return { id, title, parentId, archived: archivedAt !== null }
 }
 

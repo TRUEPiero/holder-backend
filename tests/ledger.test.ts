@@ -688,3 +688,36 @@ test('C19 project tags default to 50 including unused tags', async () => {
     expect(await (await request(path + '?afterId=' + cursor)).json()).toEqual({ data: tags.slice(50), nextAfterId: null })
     expect((await request(path + '?limit=0')).status).toBe(422)
 })
+
+test('B04 history and tags reject reversed dates only', async () => {
+    const { path } = await fixture()
+    const day = '2026-01-02T00:00:00Z'
+    for (const suffix of ['/', '/tags']) {
+        const url = path + suffix + '?'
+        const bad = await request(url + 'start=' + day + '&end=2026-01-01T00:00:00Z')
+        expect(bad.status).toBe(422)
+        expect(await bad.json()).toMatchObject({ code: 'VALIDATION_ERROR' })
+        for (const query of ['start=' + day, 'end=' + day, 'start=' + day + '&end=' + day]) {
+            expect((await request(url + query)).status).toBe(200)
+        }
+    }
+})
+
+test('B05 complete list metadata counts only matching accounts', async () => {
+    const { BaseService } = await import('../src/repositories/BaseService')
+    const { id } = await fixture()
+    await fixture()
+    await db.cashbox.create({ data: { title: 'Third', projectId: id } })
+    const boxes = new BaseService('cashbox', db)
+    const fieldFilter = { projectId: id }
+    for (const partial of [{ page: 2 }, { limit: 1 }, {}]) {
+        const result = await boxes.getWithPagination({ fieldFilter, ...partial })
+        expect(result).toMatchObject({ totalItems: 3, totalPages: 1, currentPage: 1, hasNextPage: false })
+        expect(result.items).toHaveLength(3)
+    }
+    const last = await boxes.getWithPagination({ fieldFilter, page: 2, limit: 2 })
+    expect(last).toMatchObject({ totalItems: 3, totalPages: 2, hasNextPage: false })
+    expect(last.items).toHaveLength(1)
+    expect(await boxes.getWithPagination({ fieldFilter: { id: -1 } }))
+        .toMatchObject({ totalItems: 0, totalPages: 0, items: [] })
+})

@@ -63,7 +63,7 @@ scene.label('create_item').step(async(ctx) => {
         await render(ctx, step, true);
 
     }catch(err){
-        console.log(err)
+        console.error('[bot] itemCreate REQUEST_FAILED')
         await ctx.reply('Ошибка при создании. Обратитесь в сл. под.');
     }
 

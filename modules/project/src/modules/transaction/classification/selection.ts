@@ -19,14 +19,20 @@ export function normalize({ categoryId, tagIds, tag }: Selection & { tag?: unkno
 
 export const classificationInclude = {
     tag: true,
-    category: true,
-    extraTagSet: { include: { members: { include: { tag: true }, orderBy: { tagId: 'asc' } } } }
+    category: { select: { id: true, title: true, parentId: true, archivedAt: true, projectId: true } },
+    extraTagSet: { select: {
+        projectId: true,
+        members: {
+            select: { tag: { select: { id: true, title: true, projectId: true } } },
+            orderBy: { tagId: 'asc' }
+        }
+    } }
 } satisfies Prisma.TransactionInclude
 
 type Classified = Prisma.TransactionGetPayload<{ include: typeof classificationInclude }>
 
 export function classification(row: Classified, projectId: number) {
-    const tags = row.tag ? [row.tag] : []
+    const tags: Array<Pick<NonNullable<Classified["tag"]>, "id" | "title" | "projectId">> = row.tag ? [row.tag] : []
     if (row.extraTagSet?.projectId === projectId)
         tags.push(...row.extraTagSet.members.map(member => member.tag))
     return {

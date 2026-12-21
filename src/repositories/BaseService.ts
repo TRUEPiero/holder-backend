@@ -61,8 +61,9 @@ export class BaseService<ModelName extends PrismaModelName> {
         const orderBy = FilterBuild.buildFilterOrder(sortBy, sortOrder);
 
         if (isLimitsNotValid) {
-            const items = await this.getAllWithQuery({where, orderBy});
-            return {items, currentPage: page, totalPages: 0, totalItems: 0, hasNextPage: false}
+            const items = await this.getAllWithQuery({ where, orderBy, include });
+            const totalItems = items.length
+            return { items, currentPage: 1, totalPages: totalItems ? 1 : 0, totalItems, hasNextPage: false }
         }
 
         if (page < 1 || limit < 1) {

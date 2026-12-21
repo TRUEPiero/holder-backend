@@ -46,7 +46,7 @@ scene.label('delete_project').step(async(ctx) => {
         
         await render(ctx, step);
     }catch(err){
-        console.log(err)
+        console.error('[bot] itemDelete REQUEST_FAILED')
         await ctx.reply('Ошибка при удалении. Обратитесь в сл. под.');
     }
     

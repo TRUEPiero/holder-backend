@@ -19,6 +19,8 @@ SQL
 
 case "$1" in
 restore)
+    psql -XAt -v ON_ERROR_STOP=1 -d holder_test -c 'SELECT * FROM job_retention ORDER BY job' > /tmp/guards-before
+    test -s /tmp/guards-before
     snapshot holder_test > /tmp/before
     schedule_snapshot holder_test > /tmp/schedules-before
     test -s /tmp/schedules-before
@@ -38,6 +40,9 @@ restore)
     psql -v ON_ERROR_STOP=1 -d drift -c 'ALTER TABLE cashbox ADD COLUMN unexpected integer'
     ;;
 compare)
+    psql -XAt -v ON_ERROR_STOP=1 -d restored -c 'SELECT * FROM job_retention ORDER BY job' > /tmp/guards-after
+    diff /tmp/guards-before /tmp/guards-after
+    test "$(psql -XAt -d restored -c "SELECT count(*) FROM pg_trigger WHERE tgname='job_period_guard' AND tgenabled='O'")" -eq 1
     snapshot restored > /tmp/after
     schedule_snapshot restored > /tmp/schedules-after
     diff /tmp/schedules-before /tmp/schedules-after

@@ -18,7 +18,7 @@ export function getRedis(): RedisClientType {
     })
 
     client.on('error', (err) => {
-        console.error('[Redis] error:', err);
+        console.error('[Redis] CONNECTION_ERROR');
     });
 
     client.on('connect', () => {

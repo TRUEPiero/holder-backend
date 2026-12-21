@@ -1,7 +1,7 @@
 import { dialogStore, dialogKey } from './dialogs'
 import { container } from '../../containers'
 import {Bot, session, type ApiClientOptions} from 'grammy';
-import { connectBot } from '../../containers/telegram'
+import { connectBot, polling } from '../../containers/telegram'
 import { errorHandler } from './error-handler';
 import { BotContext } from './context';
 import { setupHandlers } from '../handlers';
@@ -12,13 +12,14 @@ import { i18n } from './i18n';
 export async function startBot() {
     const token = process.env.BOT_TOKEN;
 
-    if (!token) {
-    throw new Error('BOT_TOKEN is not defined');
-    }
+    if (!token) return polling.start()
 
-    const bot = createBot(token)
-    connectBot(bot)
-    void bot.start().catch(() => console.error('[Bot] polling failed'))
+    // Long polling runs independently of the HTTP listener.
+    void polling.start(async ready => {
+        const bot = createBot(token)
+        connectBot(bot)
+        await bot.start({ onStart: ready })
+    })
 }
 
 export function createBot(token: string, client?: ApiClientOptions) {

@@ -64,7 +64,7 @@ scene.label('add_member').step(async(ctx) => {
         await render(ctx, step, true);
     }catch(err: any){
         const username = ctx.session.entityData.username;
-        console.log(err)
+        console.error('[bot] inviteMember REQUEST_FAILED')
 
         if(err.message === 'USER_NOT_FOUND') {
             await ctx.reply(`Пользователь с ником ${username} не зарегистрирован в системе`);
