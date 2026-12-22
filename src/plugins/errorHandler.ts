@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { AppError } from "@common/errors";
 
 function validationDescription(error: unknown) {
@@ -11,7 +12,9 @@ function validationDescription(error: unknown) {
     return 'Invalid request data'
 }
 
-export const errorHandler = async ({ error, code, set }: { error: unknown, code: unknown, set: { status?: unknown } }) => {
+export const errorHandler = async ({ error, code, set, path }: {
+    error: unknown, code: unknown, path?: string, set: { status?: unknown, headers?: Record<string, unknown> }
+}) => {
     if (code === 'VALIDATION') {
       set.status = 422
       return {
@@ -28,7 +31,14 @@ export const errorHandler = async ({ error, code, set }: { error: unknown, code:
       }
     }
 
+    if (path?.includes('/assistant/') && (error instanceof Prisma.PrismaClientInitializationError ||
+        (error instanceof Prisma.PrismaClientKnownRequestError && ['P1001', 'P1002', 'P2024'].includes(error.code)))) {
+      set.status = 503
+      return { code: 'ASSISTANT_UNAVAILABLE', description: 'Assistant unavailable' }
+    }
+
     if (error instanceof AppError) {
+      if (error.code === 'ASSISTANT_RATE_LIMIT' && set.headers) set.headers['retry-after'] = '900'
       set.status = error.status;
       return {
         code: error.code,

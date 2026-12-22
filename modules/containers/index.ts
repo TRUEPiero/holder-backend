@@ -45,6 +45,24 @@ import { ClassificationRepository } from '../project/src/modules/transaction/rep
 import { CatalogRepository } from '../project/src/modules/transaction/repositories/catalog'
 import { LedgerRepository } from '../project/src/modules/transaction/repositories/ledger'
 import { FavoriteRepository } from '../project/src/modules/favorites/repository'
+import { observations } from '../assistant/observations'
+import { DeliveryService } from '../assistant/delivery-service'
+import { DeliveryRepository as AssistantDeliveryRepository } from '../assistant/repositories/delivery'
+import { RuleService } from '../assistant/rule-service'
+import { RuleRepository } from '../assistant/repositories/rules'
+import { AssistantApi } from '../assistant/api'
+import { QueryRepository } from '../assistant/repositories/queries'
+import { QuestionService } from '../assistant/questions'
+import { RecommendationService } from '../assistant/recommendation-service'
+import { FeedbackRepository } from '../assistant/repositories/feedback'
+import { CommandRepository } from '../assistant/repositories/commands'
+import { AnalysisRunner } from '../assistant/runner'
+import { RunRepository } from '../assistant/repositories/runs'
+import { SignalRepository } from '../assistant/repositories/signals'
+import { AnalysisService } from '../assistant/analysis-service'
+import { FactsRepository } from '../assistant/repositories/facts'
+import { AssistantPreferences } from '../assistant/service'
+import { PreferenceRepository } from '../assistant/repository'
 import { transactions } from './jobs'
 import db from '@common/prisma'
 import { FinancialAnalyticsService } from '../project/src/modules/project/analytics/service'
@@ -179,7 +197,8 @@ const projectSummaryService = new ProjectSummaryService(transactions, summaryAcc
 const projectService = new ProjectService(projectRepo, cacheService);
 
 const memberRoleService = new MemberRoleService(memberRoleRepo);
-const memberService = new MembershipService(memberRepo, projectService, memberRoleService,cacheService);
+const assistantPreferences = new PreferenceRepository()
+const memberService = new MembershipService(memberRepo, projectService, memberRoleService, cacheService, transactions, assistantPreferences)
 const inviteService = new ProjectInviteService(codes, userService, memberService, projectService, mail, acceptanceRepository)
 
 const cashboxService = new CashboxService(cashboxRepo, projectService, cacheService);
@@ -209,7 +228,27 @@ const eventService = new EventService(eventRepository);
 
 const snapshotService = new SnapshotService(transactions, snapshotRepository, summaryAccess, summaryQueries, userService)
 
+const assistant = new AssistantPreferences(summaryAccess, assistantPreferences)
+const ruleRepository = new RuleRepository()
+const assistantFacts = new FactsRepository()
+const assistantCommands = new CommandRepository()
+const assistantFeedback = new FeedbackRepository()
+const recommendations = new RecommendationService(assistantFeedback, assistantFacts)
+const assistantSignals = new SignalRepository()
+const assistantAnalysis = new AnalysisService(transactions, assistant, assistantFacts, observations, assistantSignals, ruleRepository)
+const runs = new RunRepository()
+const assistantDelivery = new DeliveryService(transactions, new AssistantDeliveryRepository(), assistantAnalysis, i18n, () => new Date())
+const assistantRunner = new AnalysisRunner(transactions, jobService, assistant, assistantAnalysis, runs, recommendations, assistantDelivery, () => new Date())
+const assistantQueries = new QueryRepository()
+const assistantApi = new AssistantApi(
+    transactions, assistant, assistantPreferences, assistantQueries, assistantCommands, assistantRunner, runs,
+    assistantAnalysis, new QuestionService(assistantFacts, assistantQueries), assistantFeedback,
+    recommendations, assistantFacts, () => new Date()
+)
 export const container = {
+    assistantRules: new RuleService(transactions, projectService, summaryAccess, ruleRepository, assistantFacts, assistantCommands, assistantSignals),
+    assistantApi, assistantDelivery,
+    assistant, assistantAnalysis, assistantRunner, recommendations,
     budgetNotifications,
     conflictNotices: new ConflictNotices(new ConflictRepository(db), transactions, i18n),
     recurring: new RecurringBudgetService(recurringRepo, transactions, projectService, summaryAccess, alertRepository, periods),

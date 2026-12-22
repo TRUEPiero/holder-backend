@@ -4,6 +4,7 @@ import { EntityData, Step } from '../types';
 import { I18nFlavor } from '@grammyjs/i18n';
 
 export type SessionData = {
+    assistant?: import('../assistant').AssistantMenu
     recurring?: import('../recurring/menu').Menu
     alerts?: import('../budget-notifications/menu').AlertMenu
     favorites?: import('../favorites/state').Menu

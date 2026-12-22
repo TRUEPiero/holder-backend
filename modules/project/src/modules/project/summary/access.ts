@@ -8,10 +8,25 @@ import type { SummaryFilter } from './contract'
 export class SummaryAccess {
     constructor(private readonly repo: SummaryAccessRepository) {}
 
+    async manageRules(tx: Prisma.TransactionClient, actor: Pick<UserEntity, 'getId'>, projectId: number) {
+        const access = await this.permissions(tx, actor, projectId)
+        ProjectPolicy.authorize(access, actor, 'settings:update')
+    }
+
     async authorize(tx: Prisma.TransactionClient, actor: Pick<UserEntity, 'getId'>,
         filter: SummaryFilter | { projectId: number, cashboxIds?: never },
         write?: 'budget:create' | 'budget:update' | ('budget:create' | 'budget:update')[]) {
         const { projectId, cashboxIds } = filter
+        const access = await this.permissions(tx, actor, projectId)
+        ProjectPolicy.authorize(access, actor, ['project:read', 'cashbox:read', 'transaction:read'])
+        if (write) ProjectPolicy.authorize(access, actor, write)
+        if (cashboxIds) {
+            const count = await this.repo.countAccounts(tx, projectId, cashboxIds)
+            if (count !== cashboxIds.length) throw new NotFoundError('CASHBOX')
+        }
+    }
+
+    private async permissions(tx: Prisma.TransactionClient, actor: Pick<UserEntity, 'getId'>, projectId: number) {
         const project = await this.repo.project(tx, projectId, actor.getId())
         if (!project) throw new NotFoundError('PROJECT')
 
@@ -25,13 +40,6 @@ export class SummaryAccess {
                 }
             }))
         }
-        ProjectPolicy.authorize(access, actor, ['project:read', 'cashbox:read', 'transaction:read'])
-        if (write) ProjectPolicy.authorize(access, actor, write)
-
-        // Check ownership before excluding accounts that were closed on the requested date.
-        if (cashboxIds) {
-            const count = await this.repo.countAccounts(tx, projectId, cashboxIds)
-            if (count !== cashboxIds.length) throw new NotFoundError('CASHBOX')
-        }
+        return access
     }
 }

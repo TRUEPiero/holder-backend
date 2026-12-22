@@ -50,6 +50,8 @@ enum PermissionSetting {
 }
 
 model User {
+  assistantPreference AssistantPreference?
+  assistantProjects AssistantProjectPreference[]
   createdSchedules BudgetSchedule[] @relation("ScheduleCreator")
   executedSchedules BudgetSchedule[] @relation("ScheduleExecutor")
   budgetConsents BudgetConsent[]
@@ -99,6 +101,8 @@ model RegisterVerify {
 }
 
 model Project {
+  assistantRuleSet AssistantRuleSet?
+  assistantProjects AssistantProjectPreference[]
   budgetSubscriptions BudgetSubscription[]
   favorites FavoriteTransaction[]
   dailySubscriptions DailySubscription[]
@@ -819,4 +823,263 @@ model FavoriteTag {
   @@id([favoriteId, tagId])
   @@unique([favoriteId, position])
   @@map("favorite_tag")
+}
+
+model AssistantPreference {
+  userId Int @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zone String @default("UTC")
+  locale String @default("ru")
+  quietEnabled Boolean @default(true)
+  quietStart String @default("22:00")
+  quietEnd String @default("08:00")
+  dailyLimit Int @default(2)
+  hideAmounts Boolean @default(false)
+  revision Int @default(1)
+
+  @@map("assistant_preference")
+}
+
+model AssistantProjectPreference {
+  deliveries AssistantDelivery[]
+  runs AnalysisRun[]
+  cards Recommendation[]
+  lastFullAt DateTime?
+  lastRiskAt DateTime?
+  ruleVersion Int @default(0)
+  id Int @id @default(autoincrement())
+  userId Int
+  projectId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  revision Int @default(1)
+  enabled Boolean @default(false)
+  strategy String @default("control")
+  allowedTopics String[]
+  excludedCategoryIds Int[] @default([])
+  weeklyEnabled Boolean @default(false)
+  weeklyDay Int @default(1)
+  weeklyTime String @default("09:00")
+  urgentTypes String[] @default([])
+  recipient String?
+  nextRunAt DateTime?
+
+  @@unique([userId, projectId])
+  @@index([enabled, nextRunAt, id])
+  @@index([projectId, userId])
+  @@map("assistant_project_preference")
+}
+
+model AnalysisRun {
+  id String @id @default(uuid())
+  profileId Int
+  profile AssistantProjectPreference @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  revision Int
+  personalRevision Int
+  ruleVersion Int
+  kind String
+  slot DateTime
+  status String @default("queued")
+  leaseUntil DateTime?
+  attempt Int @default(0)
+  asOf DateTime
+  expiresAt DateTime
+  completedAt DateTime?
+  snapshot FinancialSnapshot?
+
+  @@unique([profileId, kind, slot, revision, personalRevision, ruleVersion])
+  @@index([status, leaseUntil, asOf])
+  @@index([profileId, asOf])
+  @@index([expiresAt])
+  @@map("assistant_run")
+}
+
+model FinancialSnapshot {
+  runId String @id
+  run AnalysisRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  dataThrough DateTime
+  payload Json
+  insights FinancialInsight[]
+
+  @@map("assistant_snapshot")
+}
+
+model FinancialInsight {
+  id String @id @default(uuid())
+  runId String
+  snapshot FinancialSnapshot @relation(fields: [runId], references: [runId], onDelete: Cascade)
+  code String
+  fingerprint String
+  categoryId Int?
+  evidence Json
+  cards Recommendation[]
+
+  @@unique([runId, fingerprint])
+  @@index([runId, code, categoryId, id])
+  @@map("assistant_insight")
+}
+
+model Recommendation {
+  id String @id @default(uuid())
+  profileId Int
+  profile AssistantProjectPreference @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  fingerprint String
+  insightId String?
+  insight FinancialInsight? @relation(fields: [insightId], references: [id], onDelete: SetNull)
+  topic String
+  categoryId Int?
+  status String @default("new")
+  version Int @default(1)
+  score Decimal
+  scoreParts Json
+  variants Json
+  asOf DateTime
+  wakeAt DateTime?
+  expiresAt DateTime
+  feedback RecommendationFeedback[]
+  outcome RecommendationOutcome?
+
+  @@unique([profileId, fingerprint])
+  @@index([profileId, status, asOf, id])
+  @@index([expiresAt])
+  @@map("assistant_card")
+}
+
+model RecommendationFeedback {
+  id String @id @default(uuid())
+  cardId String
+  card Recommendation @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  version Int
+  action String
+  createdAt DateTime @default(now())
+
+  @@unique([cardId, version])
+  @@map("assistant_feedback")
+}
+
+model RecommendationOutcome {
+  cardId String @id
+  card Recommendation @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  status String
+  baseline Json
+  result Json?
+  dueAt DateTime?
+  @@index([status, dueAt])
+  @@map("assistant_outcome")
+}
+
+model AssistantCommand {
+  id String @id @default(uuid())
+  userId Int
+  projectId Int
+  route String
+  keyHash String
+  digest String
+  response Json
+  expiresAt DateTime
+  @@unique([userId, projectId, route, keyHash])
+  @@index([expiresAt])
+  @@map("assistant_command")
+}
+
+model AssistantErasure {
+  id String @id @default(uuid())
+  userId Int
+  projectId Int?
+  createdAt DateTime @default(now())
+  @@index([userId, projectId, createdAt])
+  @@map("assistant_erasure")
+}
+
+model AssistantDelivery {
+  id String @id @default(uuid())
+  profileId Int
+  profile AssistantProjectPreference @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  event String
+  priority Int
+  revision Int
+  state String @default("pending")
+  nextAt DateTime
+  leaseUntil DateTime?
+  claim String?
+  attempts Int @default(0)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@unique([profileId, event])
+  @@index([state, nextAt, priority])
+  @@index([state, leaseUntil])
+  @@index([createdAt])
+  @@map("assistant_delivery")
+}
+
+model AssistantQuota {
+  userId Int
+  windowStart DateTime
+  windowEnd DateTime
+  slot Int
+  deliveryId String
+
+  @@id([userId, windowStart, slot])
+  @@unique([deliveryId, windowStart])
+  @@index([userId, windowEnd])
+  @@map("assistant_quota")
+}
+
+model AssistantRuleSet {
+  projectId Int @id
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activeVersion Int @default(0)
+  revision Int @default(0)
+  drafts AssistantRuleDraft[]
+  versions AssistantRuleVersion[]
+  @@map("assistant_rule_set")
+}
+
+model AssistantRuleDraft {
+  id String @id @default(uuid())
+  projectId Int
+  parent AssistantRuleSet @relation(fields: [projectId], references: [projectId], onDelete: Cascade)
+  editorId Int
+  revision Int @default(1)
+  baseVersion Int
+  engineVersion Int
+  restoredFrom Int?
+  payload Json
+  updatedAt DateTime @updatedAt
+  previews AssistantRulePreview[]
+  @@index([updatedAt])
+  @@index([projectId, editorId])
+  @@map("assistant_rule_draft")
+}
+
+model AssistantRulePreview {
+  id String @id @default(uuid())
+  draftId String
+  draft AssistantRuleDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  revision Int
+  digest String
+  zone String
+  from DateTime
+  to DateTime
+  noData Boolean
+  expiresAt DateTime
+  @@index([draftId, revision])
+  @@index([expiresAt])
+  @@map("assistant_rule_preview")
+}
+
+model AssistantRuleVersion {
+  projectId Int
+  parent AssistantRuleSet @relation(fields: [projectId], references: [projectId], onDelete: Cascade)
+  version Int
+  engineVersion Int
+  authorId Int
+  payload Json
+  reason String
+  restoredFrom Int?
+  digest String
+  publishedAt DateTime @default(now())
+  @@id([projectId, version])
+  @@map("assistant_rule_version")
 }

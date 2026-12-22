@@ -48,7 +48,7 @@ export async function balancesAtEnd(tx: Client, filter: SummaryFilter): Promise<
 
 // External payments have only one leg. Reversals belong to the original category.
 // Older entries without a transfer are ordinary income or expense.
-const externalIncome: Prisma.TransactionWhereInput = {
+export const externalIncome: Prisma.TransactionWhereInput = {
     OR: [
         { type: 'income', cancelTransferExpense: null, transferIncome: null },
         { transferIncome: { expenseId: null } },

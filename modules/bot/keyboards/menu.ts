@@ -13,6 +13,7 @@ export class MenuKeyboard {
         return new InlineKeyboard()
             .text(ctx.t('pm-accounts'), 'cashbox_page_1')
             .text(ctx.t('pm-budgets'), 'budgets:' + ctx.session.project_id).row()
+            .text(ctx.t('as-title'), 'asst:' + ctx.session.project_id + ':open').row()
             .text(ctx.t('fav-title'), 'fav:open')
             .text(ctx.t('pm-summary'), 'daily:' + ctx.session.project_id).row()
             .text(ctx.t('pm-back'), 'back')

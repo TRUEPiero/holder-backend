@@ -1,5 +1,7 @@
 import type { Prisma } from '@prisma/client'
 
+import { revokeChannel } from '../../../../../assistant/repository'
+
 type Tx = Prisma.TransactionClient
 
 export class IdentityRepository {
@@ -15,6 +17,10 @@ export class IdentityRepository {
     }
 
     async disablePreviousRecipient(tx: Tx, id: number, telegramId: string) {
+        await tx.assistantProjectPreference.updateMany({
+            where: { userId: id, recipient: { not: telegramId } },
+            data: revokeChannel
+        })
         await tx.budgetConsent.updateMany({
             where: { userId: id, recipient: { not: telegramId }, enabled: true },
             data: { enabled: false, version: { increment: 1 } }
@@ -44,6 +50,10 @@ export class IdentityRepository {
     }
 
     async disableSubscriptions(tx: Tx, email: string) {
+        await tx.assistantProjectPreference.updateMany({
+            where: { user: { email }, enabled: true },
+            data: revokeChannel
+        })
         await tx.budgetConsent.updateMany({
             where: { user: { email }, enabled: true }, data: { enabled: false, version: { increment: 1 } }
         })

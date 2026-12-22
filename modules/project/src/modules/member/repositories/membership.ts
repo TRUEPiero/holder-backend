@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { DirectoryService } from "@services/DirectoryService";
 import { MemberEntity } from "../entities/membership";
 import { Member, SoftDeleteData } from "../types";
@@ -70,8 +71,8 @@ export class MembershipRepository {
         return new MemberEntity(updated);
     }
 
-    public async softDelete(id: number, data: SoftDeleteData) {
-        const deleted = await this.base.updateItem(id, data);
+    public async softDelete(tx: Prisma.TransactionClient, id: number, projectId: number, data: SoftDeleteData) {
+        const deleted = await tx.projectMember.update({ where: { id, projectId }, data })
         if(!deleted) return null;
 
         return new MemberEntity(deleted);

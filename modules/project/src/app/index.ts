@@ -11,7 +11,12 @@ import { MembershipController } from '../modules/member/routes';
 import { SettingController } from '../modules/setting/routes';
 import { BudgetController } from '../modules/budget/routes';
 
+import { AssistantRulesController } from '../../../assistant/rule-routes'
+import { AssistantController } from '../../../assistant/routes'
+
 export const app = new Elysia()
+.use(AssistantController)
+.use(AssistantRulesController)
 .use(ProjectController)
 .use(RecurringController)
 .use(CashboxController)

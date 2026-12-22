@@ -40,6 +40,7 @@ export function calendar(zone: string) {
         return midnight(now) + (h * 60 + m) * minute
     }
     return {
+        instant, midnight,
         today: (now: Date, time: string) => instant(runToday(now, time)),
         next(now: Date, time: string) {
             const label = runToday(now, time)

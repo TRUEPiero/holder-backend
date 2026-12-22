@@ -2,6 +2,7 @@ import { Bot } from "grammy";
 import { BotContext } from "../core/context";
 import callbacks from './callbacks'
 import commands from './commands'
+import { assistantMenu } from '../assistant'
 import { quickEntry } from '../quick-entry/handler'
 import { favoriteMenu } from '../favorites/handler'
 import { recurring } from '../recurring/menu'
@@ -18,5 +19,6 @@ export function setupHandlers(bot: Bot<BotContext>) {
     bot.use(daily)
     bot.use(categoryBudgets)
     bot.use(favoriteMenu)
+    bot.use(assistantMenu)
     bot.use(quickEntry)
 }

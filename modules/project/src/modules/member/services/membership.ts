@@ -4,6 +4,8 @@ import { ProjectService } from "../../project/services";
 import { MembershipRepository } from "../repositories/membership";
 import { CacheService } from "@services/CacheService";
 import { MemberRoleService } from "./role";
+import type { Transactions } from '../../../../../../src/repositories/transactions'
+import type { PreferenceRepository } from '../../../../../assistant/repository'
 import { CRUD } from "../../../interfaces/Crud";
 
 export class MembershipService extends CRUD{
@@ -12,7 +14,9 @@ export class MembershipService extends CRUD{
         private repo: MembershipRepository,
         private projectService: ProjectService,
         private memberRoleService: MemberRoleService,
-        private cache: CacheService
+        private cache: CacheService,
+        private readonly transactions: Transactions,
+        private readonly preferences: PreferenceRepository
     ) {
         super()
     };
@@ -113,8 +117,12 @@ export class MembershipService extends CRUD{
             isDeleted: true
         }
 
-        const deleted = await this.repo.softDelete(memberId, deleteData);
-        if(!deleted) throw new NotDeletedError("MEMBER");
+        const deleted = await this.transactions.run(async tx => {
+            const result = await this.repo.softDelete(tx, memberId, projectId, deleteData)
+            if (!result) throw new NotDeletedError('MEMBER')
+            await this.preferences.revoke(tx, { userId: result.response().userId, projectId })
+            return result
+        })
 
         await this.cache.del(`project:${projectId}`);
 

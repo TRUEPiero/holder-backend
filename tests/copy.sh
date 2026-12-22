@@ -17,6 +17,15 @@ SELECT * FROM budget_consent ORDER BY "scheduleId", "userId";
 SQL
 }
 
+assistant_snapshot() {
+    psql -XAt -v ON_ERROR_STOP=1 -d "$1" <<'SQL'
+SELECT * FROM assistant_rule_set ORDER BY "projectId";
+SELECT * FROM assistant_rule_version ORDER BY "projectId", version;
+SELECT * FROM assistant_rule_draft ORDER BY id;
+SELECT * FROM assistant_rule_preview ORDER BY id;
+SQL
+}
+
 case "$1" in
 restore)
     psql -XAt -v ON_ERROR_STOP=1 -d holder_test -c 'SELECT * FROM job_retention ORDER BY job' > /tmp/guards-before
@@ -29,6 +38,16 @@ restore)
     test "$(wc -l < /tmp/before)" -ge 5
     test "$(psql -XAt -d holder_test -c 'SELECT count(*) FROM transfer WHERE "expenseId" IS NOT NULL AND "incomeId" IS NOT NULL')" -ge 1
     # Restore a complete current database and separately exercise adoption of legacy DDL.
+    psql -XAt -v ON_ERROR_STOP=1 -d holder_test <<'SQL'
+SELECT id, owner_id FROM project WHERE id NOT IN (SELECT "projectId" FROM assistant_rule_set) ORDER BY id LIMIT 1 \gset
+INSERT INTO assistant_rule_set VALUES (:id, 1, 1);
+INSERT INTO assistant_rule_version ("projectId", version, "engineVersion", "authorId", payload, reason, digest)
+VALUES (:id, 1, 1, :owner_id, '{}', 'restore', 'fixture');
+INSERT INTO assistant_rule_draft (id, "projectId", "editorId", "baseVersion", "engineVersion", payload, "updatedAt")
+VALUES ('restore', :id, :owner_id, 1, 1, '{}', now());
+INSERT INTO assistant_rule_preview VALUES ('restore', 'restore', 1, 'fixture', 'UTC', now()-interval '1 day', now(), false, now()+interval '10 minutes');
+SQL
+    assistant_snapshot holder_test > /tmp/assistant-before
     pg_dump -Fc -d holder_test -f /backups/fixture.dump
     psql -XAt -v ON_ERROR_STOP=1 -d holder_test -c 'SELECT * FROM budget_subscription ORDER BY id' > /tmp/alerts-before
     createdb restored
@@ -43,6 +62,8 @@ compare)
     psql -XAt -v ON_ERROR_STOP=1 -d restored -c 'SELECT * FROM job_retention ORDER BY job' > /tmp/guards-after
     diff /tmp/guards-before /tmp/guards-after
     test "$(psql -XAt -d restored -c "SELECT count(*) FROM pg_trigger WHERE tgname='job_period_guard' AND tgenabled='O'")" -eq 1
+    assistant_snapshot restored > /tmp/assistant-after
+    diff /tmp/assistant-before /tmp/assistant-after
     snapshot restored > /tmp/after
     schedule_snapshot restored > /tmp/schedules-after
     diff /tmp/schedules-before /tmp/schedules-after
@@ -55,6 +76,7 @@ compare)
     echo "T01.1 restored ledger matches"
     ;;
 unchanged)
+    test "$(psql -XAt -v ON_ERROR_STOP=1 -d legacy -c 'SELECT (SELECT count(*) FROM assistant_preference) + (SELECT count(*) FROM assistant_project_preference) + (SELECT count(*) FROM assistant_rule_set)')" -eq 0
     snapshot drift > /tmp/drift
     snapshot legacy > /tmp/legacy
     diff /tmp/drift /tmp/legacy
