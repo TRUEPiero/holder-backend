@@ -1,3 +1,4 @@
+import type { OperationAlerts } from '../../operation-alerts/service'
 import type { BudgetNotificationService } from '../../budget-notifications/service'
 import { conflict, validateKey } from '../../favorites/entity'
 import { normalize, type Selection } from '../classification/selection'
@@ -27,7 +28,8 @@ export class TransferService {
         private readonly favorites: FavoriteService,
         private readonly transactions: Transactions,
         private readonly classification: ClassificationService,
-        private readonly alerts: BudgetNotificationService
+        private readonly alerts: BudgetNotificationService,
+        private readonly operations: OperationAlerts
     ) {}
 
     async classify(projectId: number, cashboxId: number, id: number, user: UserEntity, input: Selection & { version: number }) {
@@ -113,7 +115,8 @@ export class TransferService {
                 tagId: tag?.id ?? null, ...classification
             }))
         }
-        await this.repo.link(tx, legs)
+        const transfer = await this.repo.link(tx, legs)
+        await this.operations.posted(tx, projectId, transfer.id)
         return legs
     }
 

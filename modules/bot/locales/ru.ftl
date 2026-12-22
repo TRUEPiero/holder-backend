@@ -73,6 +73,10 @@ rb-spent = Расход
 rb-fix = Зафиксировано
 rb-on = Продление уведомлений включено
 rb-off = Продление уведомлений выключено
+posted-income = Доход
+posted-expense = Расход
+posted-transfer = Перевод
+
 ba-title = Уведомления бюджета
 ba-cashbox = Бюджеты счетов
 ba-category = Бюджеты категорий

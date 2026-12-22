@@ -136,6 +136,7 @@ test('BF10 authenticated status, confirmation, revocation and subscription clean
         cashboxId, amount: '100', startDate: new Date('2020-01-01'), endDate: new Date('2099-12-31')
     } })
     const actor = await container.userService.getById(userId)
+    await db.operationSubscription.create({ data: { projectId, userId, recipient, enabled: true } })
     await db.dailySubscription.create({ data: { projectId, userId, recipient, enabled: true, nextRunAt: new Date() } })
     await container.budgetNotifications.set({ projectId, kind: 'cashbox', budgetId: budget.id },actor,0,[80])
     const series = await container.recurring.create(projectId,actor,{
@@ -150,6 +151,8 @@ test('BF10 authenticated status, confirmation, revocation and subscription clean
     await expect(container.userService.bindTelegram(pending,recipient)).rejects.toThrow('INVALID_CONFIRMATION')
     expect(await db.user.findUniqueOrThrow({ where: { id: userId }, select: { telegram: true, telegramId: true } }))
         .toEqual({ telegram: null, telegramId: null })
+    expect(await db.operationSubscription.findFirstOrThrow({ where: { userId } }))
+        .toMatchObject({ enabled: false, recipient: null, revision: 2 })
     expect(await db.dailySubscription.findFirstOrThrow({ where: { userId } }))
         .toMatchObject({ enabled: false, nextRunAt: null, revision: 2 })
     expect(await db.budgetSubscription.findFirstOrThrow({ where: { userId } })).toMatchObject({ enabled: false, version: 2 })

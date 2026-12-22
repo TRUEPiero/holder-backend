@@ -11,6 +11,13 @@ export class ProjectSummaryService {
         private readonly repo: typeof queries
     ) {}
 
+    async expenses(actor: UserEntity, filter: ReturnType<typeof import('./contract').parseExpenses>) {
+        return this.transactions.run(async tx => {
+            const canCreate = await this.access.authorize(tx, actor, filter)
+            return this.repo.expenses(tx, filter, actor.getId(), canCreate)
+        }, { isolationLevel: 'RepeatableRead' })
+    }
+
     async get(actor: UserEntity, filter: SummaryFilter): Promise<Summary> {
         return this.transactions.run(async tx => {
             await this.access.authorize(tx, actor, filter)

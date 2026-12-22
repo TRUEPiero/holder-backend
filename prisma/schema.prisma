@@ -49,7 +49,58 @@ enum PermissionSetting {
   invite
 }
 
+model OperationSubscription {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  projectId Int
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  revision Int @default(1)
+  enabled Boolean @default(false)
+  recipient String?
+  deliveries OperationDelivery[]
+
+  @@unique([userId, projectId])
+  @@index([projectId, enabled])
+  @@map("operation_subscription")
+}
+
+enum OperationStatus {
+  pending
+  claimed
+  sending
+  sent
+  skipped
+  failed
+  uncertain
+}
+
+model OperationDelivery {
+  id Int @id @default(autoincrement())
+  subscriptionId Int
+  subscription OperationSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  revision Int
+  transferId Int
+  transfer Transfer @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  event String @default("posted")
+  channel String @default("telegram")
+  status OperationStatus @default(pending)
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  leaseUntil DateTime?
+  claim String?
+  expiresAt DateTime
+  lastErrorCode String?
+  createdAt DateTime @default(now())
+
+  @@unique([subscriptionId, transferId, event, channel])
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseUntil])
+  @@map("operation_delivery")
+}
+
 model User {
+  operationSubscriptions OperationSubscription[]
   assistantPreference AssistantPreference?
   assistantProjects AssistantProjectPreference[]
   createdSchedules BudgetSchedule[] @relation("ScheduleCreator")
@@ -101,6 +152,7 @@ model RegisterVerify {
 }
 
 model Project {
+  operationSubscriptions OperationSubscription[]
   assistantRuleSet AssistantRuleSet?
   assistantProjects AssistantProjectPreference[]
   budgetSubscriptions BudgetSubscription[]
@@ -418,6 +470,7 @@ model TransactionTag {
 }
 
 model Transfer {
+  operationDeliveries OperationDelivery[]
   id Int     @id @default(autoincrement())
 
   expenseId Int? @unique

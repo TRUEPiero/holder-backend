@@ -47,6 +47,8 @@ INSERT INTO assistant_rule_draft (id, "projectId", "editorId", "baseVersion", "e
 VALUES ('restore', :id, :owner_id, 1, 1, '{}', now());
 INSERT INTO assistant_rule_preview VALUES ('restore', 'restore', 1, 'fixture', 'UTC', now()-interval '1 day', now(), false, now()+interval '10 minutes');
 SQL
+    psql -XAt -v ON_ERROR_STOP=1 -d holder_test -c 'SELECT * FROM operation_delivery ORDER BY id' > /tmp/operations-before
+    test -s /tmp/operations-before
     assistant_snapshot holder_test > /tmp/assistant-before
     pg_dump -Fc -d holder_test -f /backups/fixture.dump
     psql -XAt -v ON_ERROR_STOP=1 -d holder_test -c 'SELECT * FROM budget_subscription ORDER BY id' > /tmp/alerts-before
@@ -62,6 +64,8 @@ compare)
     psql -XAt -v ON_ERROR_STOP=1 -d restored -c 'SELECT * FROM job_retention ORDER BY job' > /tmp/guards-after
     diff /tmp/guards-before /tmp/guards-after
     test "$(psql -XAt -d restored -c "SELECT count(*) FROM pg_trigger WHERE tgname='job_period_guard' AND tgenabled='O'")" -eq 1
+    psql -XAt -v ON_ERROR_STOP=1 -d restored -c 'SELECT * FROM operation_delivery ORDER BY id' > /tmp/operations-after
+    diff /tmp/operations-before /tmp/operations-after
     assistant_snapshot restored > /tmp/assistant-after
     diff /tmp/assistant-before /tmp/assistant-after
     snapshot restored > /tmp/after
@@ -77,6 +81,7 @@ compare)
     ;;
 unchanged)
     test "$(psql -XAt -v ON_ERROR_STOP=1 -d legacy -c 'SELECT (SELECT count(*) FROM assistant_preference) + (SELECT count(*) FROM assistant_project_preference) + (SELECT count(*) FROM assistant_rule_set)')" -eq 0
+    test "$(psql -XAt -v ON_ERROR_STOP=1 -d legacy -c 'SELECT count(*) FROM operation_subscription')" -eq 0
     snapshot drift > /tmp/drift
     snapshot legacy > /tmp/legacy
     diff /tmp/drift /tmp/legacy

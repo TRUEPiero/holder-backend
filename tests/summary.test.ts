@@ -59,6 +59,51 @@ async function external(projectId: number, cashboxId: number, type: 'income' | '
     return db.transaction.update({ where: { id: leg.id }, data: { createdAt: new Date(date) } })
 }
 
+test('F12 foreign primary tag is grouped as untagged without disclosing its ID', async () => {
+    const { id } = await project()
+    const a = await account(id, 'Legacy')
+    const foreign = await container.catalog.tag((await project()).id, user, 'private')
+    const leg = await external(id, a.id, 'expense', '0.01')
+    try {
+        await db.transaction.update({ where: { id: leg.id }, data: { tagId: foreign.id } })
+        const details = (tag: string) => api.handle(new Request('http://localhost/project/' + id +
+            '/summary/expenses?' + period + '&tag=' + tag, { headers: { cookie } }))
+        expect((await details(String(foreign.id))).status).toBe(404)
+        expect(await (await details('none')).json()).toMatchObject({
+            total: '0.01', tagId: null, data: [{ tag: null, canRepeat: false, classification: { tags: [] } }]
+        })
+        expect(await (await request(id)).json()).toMatchObject({ data: {
+            expensesByTag: [{ amount: '0.01', tagId: null }]
+        } })
+    } finally {
+        await db.transaction.update({ where: { id: leg.id }, data: { tagId: null } })
+    }
+})
+
+test('F12 exact group, closed account, compensation and scoped pages', async () => {
+    const { id } = await project()
+    const a = await account(id, 'A')
+    const b = await account(id, 'B')
+    await external(id, a.id, 'income', '900')
+    await external(id, a.id, 'expense', '500', end)
+    const original = await external(id, b.id, 'expense', '120', '2025-10-31T23:59:59Z')
+    const [refund] = await transfers.cancelTransaction(original.id, user, b.id, id)
+    await db.transaction.update({ where: { id: refund.id }, data: { createdAt: new Date(start) } })
+    await db.cashbox.update({ where: { id: a.id }, data: { archivedAt: december } })
+    const get = (suffix: string, session = cookie) => api.handle(new Request(
+        'http://localhost/project/' + id + '/summary/expenses?' + period + suffix, { headers: { cookie: session } }))
+    const page = await (await get('&tag=none&limit=1')).json() as {nextCursor:string}
+    expect(page).toMatchObject({ total: '380', count: 2, data: [{ signedExpense: '500' }] })
+    expect(await (await get('&tag=none&cursor=' + page.nextCursor)).json())
+        .toMatchObject({ total: '380', data: [{ signedExpense: '-120' }], nextCursor: null })
+    expect(await (await get('&tag=none&cashboxIds=' + b.id)).json()).toMatchObject({ total: '-120' })
+    expect((await get('&tag=none&cashboxIds=' + b.id + '&cursor=' + page.nextCursor)).status).toBe(422)
+    expect((await get('&tag=none', '')).status).toBe(401)
+    expect((await get('')).status).toBe(422)
+    expect((await get('&tag=2147483647')).status).toBe(404)
+    expect(await (await request(id)).json()).toMatchObject({ data: { expensesByTag: [{ amount: '380' }] } })
+})
+
 test('S01–S04a November balances survive December closure and respect selection', async () => {
     const { id } = await project()
     const a = await account(id, 'A')
@@ -155,7 +200,16 @@ test('S09–S11 role changes and mixed account selections', async () => {
         expect(await response.json()).toEqual({ data: await check() })
         expect(await (await analytics(id, period, session)).json()).toEqual(await (await analytics(id)).json())
     }
+    await db.user.update({ where: { id: row.id }, data: { telegramId: String(85000000 + row.id) } })
+    await container.operationAlerts.settings(row.id, id, { version: 0, enabled: true })
+    await external(id, own.id, 'expense', '1')
+    const delivery = await db.operationDelivery.findFirstOrThrow({ where: { subscription: { projectId: id } } })
     await db.projectMember.update({ where: { id: member.id }, data: { isDeleted: true } })
+    await container.operationWorker.deliver(delivery.id, async () => { throw Error('revoked') })
+    expect(await db.operationDelivery.findUnique({ where: { id: delivery.id } })).toMatchObject({ status: 'skipped' })
+    const denied = await api.handle(new Request('http://localhost/project/' + id + '/summary/expenses?' + period + '&tag=none',
+        { headers: { cookie: session } }))
+    expect(denied.status).toBe(403)
     expect((await request(id, period, session)).status).toBe(403)
     expect((await analytics(id, period, session)).status).toBe(403)
     await expect(container.financialAnalytics.get(actor, parseAnalytics(String(id), { start, end })))
@@ -322,6 +376,11 @@ test('S13 repository failure never returns partial data', async () => {
 test('Swagger describes the summary and its errors', async () => {
     const response = await api.handle(new Request('http://localhost/swagger/json'))
     const doc = await response.json() as { paths: Record<string, { get: { responses: object } }> }
+    for (const suffix of ['daily-summary', 'operation-notifications', 'summary/expenses']) {
+        const item = doc.paths['/project/{pid}/' + suffix]
+        expect(item.get).toBeDefined()
+        if (suffix !== 'summary/expenses') expect(item).toHaveProperty('put')
+    }
     const route = doc.paths['/project/{pid}/summary']
     expect(Object.keys(route.get.responses)).toEqual(expect.arrayContaining(['200','401','403','404','422','500']))
     expect(JSON.stringify(route)).toContain('balanceAsOf')
@@ -391,6 +450,11 @@ test('C14 C16 C18 independent groups, edits and signed reversals', async () => {
         expensesByTag: [{ tagId: first.id, amount: '100' }, { tagId: second.id, amount: '20' }],
         expensesByAllTags: [{ tagId: first.id, amount: '100' }, { tagId: second.id, amount: '120' }]
     } })
+    const details = async (tag: number) => (await api.handle(new Request(
+        'http://localhost/project/' + id + '/summary/expenses?' + period + '&tag=' + tag, { headers: { cookie } }
+    ))).json()
+    expect(await details(first.id)).toMatchObject({ total: '100' })
+    expect(await details(second.id)).toMatchObject({ total: '20' })
     const old = await (await request(id)).json()
     expect(JSON.stringify(old)).not.toContain('expensesByAllTags')
     expect(await (await request(id, period + '&includeClassification=false')).json()).toEqual(old)
@@ -409,6 +473,8 @@ test('C14 C16 C18 independent groups, edits and signed reversals', async () => {
         expensesByCategory: [{ categoryId: parent.id, amount: '120' }],
         expensesByTag: [{ tagId: second.id, amount: '120' }]
     } })
+    expect(await details(first.id)).toMatchObject({ total: '0', count: 0, data: [] })
+    expect(await details(second.id)).toMatchObject({ total: '120' })
     for (const category of [child, parent]) await catalog.update(id, category.id, user, { archived: true })
     const [refund] = await transfers.cancelTransaction(leg.id, user, a.id, id)
     await db.transaction.update({ where: { id: refund.id }, data: { createdAt: december } })

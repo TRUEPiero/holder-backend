@@ -13,6 +13,15 @@ const classification = t.Object({
     tags: t.Array(t.Object({ id, title: t.String() }))
 })
 
+export const historyItem = t.Object({
+    ...TransactionDetail.properties, classification, createdAt: t.Date(),
+    cancellationStatus: t.Union([t.Literal('active'), t.Literal('cancelled'), t.Literal('compensation')]),
+    originalId: t.Nullable(id), compensationId: t.Nullable(id),
+    operationKind: t.Union([t.Literal('income'), t.Literal('expense'), t.Literal('transfer'), t.Literal('compensation'), t.Literal('unknown')]),
+    sourceCashboxId: t.Nullable(id), destinationCashboxId: t.Nullable(id),
+    amountExact: t.String(), canRepeat: t.Boolean()
+})
+
 export const schema = {
     classify: {
         params: t.Object({ pid: id, cid: id, tid: id }),
@@ -26,11 +35,7 @@ export const schema = {
         }),
         response: {
             200: t.Object({
-                data: t.Array(t.Object({
-                    ...TransactionDetail.properties, classification, createdAt: t.Date(),
-                    cancellationStatus: t.Union([t.Literal('active'), t.Literal('cancelled'), t.Literal('compensation')]),
-                    originalId: t.Nullable(id), compensationId: t.Nullable(id)
-                })),
+                data: t.Array(historyItem),
                 nextCursor: t.Optional(t.Nullable(t.String()))
             }),
             ...errorSchema

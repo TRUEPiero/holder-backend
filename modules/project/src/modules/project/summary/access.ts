@@ -24,6 +24,7 @@ export class SummaryAccess {
             const count = await this.repo.countAccounts(tx, projectId, cashboxIds)
             if (count !== cashboxIds.length) throw new NotFoundError('CASHBOX')
         }
+        return ProjectPolicy.can(access, actor, 'transaction:create', 'all')
     }
 
     private async permissions(tx: Prisma.TransactionClient, actor: Pick<UserEntity, 'getId'>, projectId: number) {

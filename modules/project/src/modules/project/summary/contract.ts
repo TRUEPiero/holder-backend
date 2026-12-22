@@ -1,3 +1,4 @@
+import { historyItem } from '../../transaction/schemas'
 import { t } from 'elysia'
 import { errorSchema } from '@schemas/error'
 import { AppError } from '@common/errors'
@@ -76,6 +77,27 @@ export function parseSummary(pid: string, query: typeof summarySchema.query.stat
     return { projectId, start, end, cashboxIds,
         ...(query.includeClassification === 'true' ? { includeClassification: true } : {})
     }
+}
+
+const { start, end, cashboxIds } = summarySchema.query.properties
+export const expenseSchema = {
+    params: summarySchema.params,
+    query: t.Object({
+        start, end, cashboxIds, tag: t.String(),
+        limit: t.Optional(t.Integer({ minimum: 1, maximum: 200 })),
+        cursor: t.Optional(t.String({ minLength: 1, maxLength: 512 }))
+    }),
+    response: {
+        200: t.Object({
+            data: t.Array(t.Object({ ...historyItem.properties, signedExpense: t.String() })),
+            tagId: t.Nullable(t.Integer()), count: t.Integer(), total: t.String(), nextCursor: t.Nullable(t.String())
+        }),
+        ...errorSchema
+    }
+}
+export function parseExpenses(pid: string, query: typeof expenseSchema.query.static) {
+    return { ...parseSummary(pid, query), tagId: query.tag === 'none' ? null : identifier(query.tag, 'tag'),
+        limit: query.limit ?? 50, cursor: query.cursor }
 }
 
 export type SummaryFilter = ReturnType<typeof parseSummary>

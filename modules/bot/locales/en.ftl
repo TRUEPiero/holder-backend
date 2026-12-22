@@ -73,6 +73,10 @@ rb-spent = Spent
 rb-fix = Recorded
 rb-on = Alert continuation enabled
 rb-off = Alert continuation disabled
+posted-income = Income
+posted-expense = Expense
+posted-transfer = Transfer
+
 ba-title = Budget alerts
 ba-cashbox = Account budgets
 ba-category = Category budgets

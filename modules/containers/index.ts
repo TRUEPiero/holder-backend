@@ -20,6 +20,9 @@ import { SessionService } from '../user/src/common/services/session'
 import { DailyDeliveryService } from '../bot/daily/delivery-service'
 import { dailyQueue } from './daily-queue'
 import { DeliveryRepository } from '../bot/daily/repositories/delivery'
+import { OperationAlerts } from '../project/src/modules/operation-alerts/service'
+import { OperationRepository } from '../project/src/modules/operation-alerts/repository'
+import { OperationWorker } from '../project/src/modules/operation-alerts/worker-service'
 import { Subscriptions } from '../bot/daily/subscriptions'
 import { SubscriptionRepository } from '../bot/daily/repositories/subscription'
 import { EntryAccess } from '../bot/quick-entry/access-service'
@@ -141,7 +144,7 @@ const acceptanceRepository = new AcceptanceRepository()
 const balanceRepository = new BalanceRepository(db)
 const entryRepository = new EntryRepository(db)
 const subscriptionRepository = new SubscriptionRepository(db)
-const subscriptions = new Subscriptions(subscriptionRepository)
+const subscriptions = new Subscriptions(subscriptionRepository, transactions, summaryAccess)
 const deliveryRepository = new DeliveryRepository(db)
 const codes = new Confirmations(confirmationRepository, transactions);
 const mail = new MailService();
@@ -222,7 +225,9 @@ const monitoringService = new MonitoringService(userService, projectService, cas
 const transactionService = new TransactionService(transactionRepo, projectService, cacheService, reportRepository, historyRepository);
 const transactionTagService = new TransactionTagService(transactionTagRepo, projectService);
 const favorites = new FavoriteService(projectService, favoriteRepository, transactions)
-const transferService = new TransferService(projectService, ledgerRepository, favorites, transactions, classificationService, budgetNotifications)
+const operationRepo = new OperationRepository(db)
+const operationAlerts = new OperationAlerts(operationRepo, transactions, summaryAccess, subscriptionRepository)
+const transferService = new TransferService(projectService, ledgerRepository, favorites, transactions, classificationService, budgetNotifications, operationAlerts)
 
 const eventService = new EventService(eventRepository);
 
@@ -259,6 +264,8 @@ export const container = {
         new SessionService(cacheService, new AuthTokenService(jwt)),
     cookies: (cookie: ConstructorParameters<typeof AuthCookieService>[0]) => new AuthCookieService(cookie),
     subscriptions,
+    operationAlerts,
+    operationWorker: new OperationWorker(operationRepo, transactions, summaryAccess, userService, i18n),
     entryAccess: new EntryAccess(entryRepository, userService, projectService),
     snapshotService,
     dailyDelivery: new DailyDeliveryService(deliveryRepository, dailyQueue, snapshotService, projectService),

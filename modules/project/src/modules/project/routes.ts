@@ -1,5 +1,6 @@
+import { dailyGet, dailyPut, operationGet, operationPut } from './personal-contract'
 import { analyticsSchema, parseAnalytics } from './analytics/contract'
-import { parseSummary, summarySchema } from './summary/contract'
+import { parseExpenses, expenseSchema, parseSummary, summarySchema } from './summary/contract'
 import {Elysia} from 'elysia';
 import { deriveUser } from '@plugins/deriveUser';
 import { schema } from './schemas';
@@ -27,6 +28,27 @@ export const ProjectController = new Elysia({
     const filter = parseAnalytics(params.pid, query)
     return { data: await container.financialAnalytics.get(user, filter) }
 }, analyticsSchema)
+
+.get('/:pid/operation-notifications', ({ user, params, set }) => {
+    set.headers['cache-control'] = 'private, no-store'
+    return container.operationAlerts.settings(user.getId(), params.pid)
+}, operationGet)
+.put('/:pid/operation-notifications', ({ user, params, body }) =>
+    container.operationAlerts.settings(user.getId(), params.pid, {
+        version: body.version, enabled: body.subscriptions.length === 1
+    }), operationPut)
+
+.get('/:pid/daily-summary', ({ user, params, set }) => {
+    set.headers['cache-control'] = 'private, no-store'
+    return container.subscriptions.settings(user.getId(), params.pid)
+}, dailyGet)
+.put('/:pid/daily-summary', ({ user, params, body }) =>
+    container.subscriptions.settings(user.getId(), params.pid, body), dailyPut)
+
+.get('/:pid/summary/expenses', ({ params, query, user, set }) => {
+    set.headers['cache-control'] = 'private, no-store'
+    return container.projectSummaryService.expenses(user, parseExpenses(params.pid, query))
+}, expenseSchema)
 
 .get('/:pid/summary', async ({ params, query, user, set }) => {
     set.headers['cache-control'] = 'private, no-store'

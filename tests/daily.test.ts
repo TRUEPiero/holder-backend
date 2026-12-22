@@ -27,6 +27,23 @@ async function fixture() {
     return { actor, recipient, projectId, a, b, userId: owner.id }
 }
 
+test('BF16 concurrent creation, stale Telegram revision and isolation', async () => {
+    const f = await fixture()
+    const { userId, projectId, recipient } = f
+    const service = container.subscriptions
+    const save = () => service.settings(userId, projectId, {
+        version: 0, enabled: true, localTime: '08:00', zone: 'Asia/Yekaterinburg'
+    })
+    expect((await service.settings(userId, projectId)).data.version).toBe(0)
+    const results = await Promise.allSettled([save(), save()])
+    expect(results.filter(x => x.status === 'fulfilled')).toHaveLength(1)
+    await expect(save()).rejects.toThrow('VERSION_CONFLICT')
+    expect(await service.save(userId, recipient, { projectId, revision: 1, time: '11:59', zone: 'UTC' })).toBe(true)
+    await expect(service.settings(userId, projectId, { version: 1, enabled: false })).rejects.toThrow('VERSION_CONFLICT')
+    await expect(service.settings((await fixture()).userId, projectId)).rejects.toThrow('ACCESS_DENIED')
+    expect((await service.settings(userId, projectId, { version: 2, enabled: false })).data.enabled).toBe(false)
+})
+
 async function example() {
     const f = await fixture()
     const { projectId, actor, a, b } = f

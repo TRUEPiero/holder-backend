@@ -1,3 +1,4 @@
+import { ProjectPolicy } from '../../../policies/project.policy'
 import type { HistoryRepository } from '../repositories/history'
 import { PaginationParam } from "@shared-types/index";
 import { ProjectService } from "../../project/services";
@@ -40,9 +41,9 @@ export class TransactionService {
     }
 
     public async getByFilter(projectId: number, cashboxId: number, query: Query, user: UserEntity) {
-        await this.projectService.authorize(projectId, user, 'transaction:read');
+        const project = await this.projectService.authorize(projectId, user, ['project:read','cashbox:read','transaction:read'])
         checkPeriod(query)
-        return this.entries.history(projectId, cashboxId, query)
+        return this.entries.history(projectId, cashboxId, query, ProjectPolicy.can(project, user, 'transaction:create', 'all'))
     }
 
     public async getWithPagination(parameters: PaginationParam) {

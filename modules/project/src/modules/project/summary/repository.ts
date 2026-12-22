@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { NotFoundError } from '@common/errors'
+import { historyInclude, historyRow, pageBoundary } from '../../transaction/repositories/history'
 import { Prisma } from '@prisma/client'
 import type { Summary, SummaryFilter } from './contract'
 
@@ -7,6 +10,45 @@ type Client = Prisma.TransactionClient
 type Balances = Pick<Summary, 'balance' | 'cashboxes'>
 type Turnover = Pick<Summary, 'income' | 'expense' | 'net' | 'operationCount' | 'expensesByTag' |
     'expensesByCategory' | 'expensesByAllTags'>
+
+export async function expenses(tx: Client, filter: ReturnType<typeof import('./contract').parseExpenses>,
+    userId: number, canCreate: boolean) {
+    const { projectId, tagId, start, end, cursor, limit } = filter
+    if (tagId !== null && !await tx.transactionTag.findFirst({ where: { id: tagId, projectId }, select: { id: true } }))
+        throw new NotFoundError('TAG')
+    const scope = createHash('sha256').update(JSON.stringify([
+        userId, projectId, start, end, filter.cashboxIds?.slice().sort(), tagId
+    ])).digest('base64url')
+    const where: Prisma.TransactionWhereInput = {
+        cashbox: selectedAccounts(filter), createdAt: { gte: start, lte: end },
+        AND: [externalExpense, tagId === null
+            ? { OR: [{ tagId: null }, { tag: { projectId: { not: projectId } } }] }
+            : { tagId }]
+    }
+    const rows = await tx.transaction.findMany({
+        where: { ...where, ...(cursor ? pageBoundary(cursor, scope) : {}) },
+        include: historyInclude, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit + 1
+    })
+    const totals = await tx.transaction.groupBy({ by: ['type'], where, _sum: { amount: true }, _count: true })
+    let total = new Decimal(0)
+    let count = 0
+    for (const group of totals) {
+        const amount = new Decimal(group._sum.amount ?? 0)
+        total = total.plus(group.type === 'expense' ? amount : amount.negated())
+        count += group._count
+    }
+    const more = rows.length > limit
+    if (more) rows.pop()
+    const last = rows.at(-1)
+    return {
+        data: rows.map(row => ({
+            ...historyRow(row, projectId, canCreate),
+            signedExpense: (row.type === 'expense' ? row.amount : row.amount.negated()).toFixed()
+        })),
+        tagId, count, total: total.toFixed(),
+        nextCursor: more && last ? Buffer.from(JSON.stringify([scope, last.createdAt, last.id])).toString('base64url') : null
+    }
+}
 
 export function selectedAccounts({ projectId, cashboxIds }: SummaryFilter): Prisma.CashboxWhereInput {
     return { projectId, id: cashboxIds ? { in: cashboxIds } : undefined }

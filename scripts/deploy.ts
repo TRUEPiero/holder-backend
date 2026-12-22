@@ -28,7 +28,7 @@ try {
         const names = [baseline, '0002_identity', '0003_ledger', '0004_tags', '0005_jobs',
             '0006_transaction_categories', '0007_daily_summary', '0008_favorites', '0009_category_budgets',
             '0010_budget_notifications', '0011_recurring_budgets', '0012_job_retention', '0013_assistant_preferences',
-            '0014_assistant_analysis', '0015_assistant_delivery', '0016_assistant_rules']
+            '0014_assistant_analysis', '0015_assistant_delivery', '0016_assistant_rules', '0017_operation_alerts']
         const history = state.tracked
             ? (await client.query('SELECT * FROM public._prisma_migrations WHERE rolled_back_at IS NULL ORDER BY migration_name')).rows
             : []

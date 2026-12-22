@@ -1,5 +1,6 @@
-import { test, expect, afterAll } from 'bun:test'
+import { test, expect, afterAll, spyOn } from 'bun:test'
 import { assertTestTargets } from './guard'
+import { GrammyError } from 'grammy'
 import { Elysia } from 'elysia'
 assertTestTargets(process.env)
 const { default: db } = await import('../src/common/prisma')
@@ -34,6 +35,152 @@ async function fixture() {
     const balance = async (box = a) => (await db.cashbox.findUniqueOrThrow({ where: { id: box.id } })).balance.toFixed()
     return { id, a, b, path, balance }
 }
+
+test('BF16 and F16 personal HTTP settings, atomic replay and worker lease', async () => {
+    const { id, path, b } = await fixture()
+    const root = '/project/' + id
+    const daily = root + '/daily-summary'
+    const alerts = root + '/operation-notifications'
+    const put = (url: string, body: object) => request(url, body, undefined, 'PUT')
+    const schedule = { enabled: true, version: 0, zone: 'Asia/Yekaterinburg', localTime: '08:00' }
+    const subscriptions = [{ channel: 'telegram', event: 'posted' }]
+    const on = { version: 0, subscriptions }
+    const recipient = String(90000000 + owner.id)
+    expect(await (await request(daily)).json()).toMatchObject({ data: { enabled: false, version: 0 } })
+    expect((await put(daily, schedule)).status).toBe(409)
+    expect((await put(alerts, on)).status).toBe(409)
+    await db.user.update({ where: { id: owner.id }, data: { telegramId: recipient } })
+    try {
+        expect((await put(daily, { ...schedule, localTime: '12:00' })).status).toBe(422)
+        expect((await put(daily, schedule)).status).toBe(200)
+        expect((await put(daily, schedule)).status).toBe(409)
+        expect(await container.subscriptions.get(owner.id, id)).toMatchObject({ revision: 1, zone: schedule.zone })
+        expect(await (await request(alerts)).json()).toMatchObject({ data: {
+            version: 0, subscriptions: [], channels: ['telegram'], supportedEvents: ['posted']
+        } })
+        expect((await put(alerts, { ...on, recipient })).status).toBe(422)
+        expect((await put(alerts, { ...on, subscriptions: [...subscriptions, ...subscriptions] })).status).toBe(422)
+        const results = await Promise.all([put(alerts, on), put(alerts, on)])
+        expect(results.map(r => r.status).sort()).toEqual([200, 409])
+        const key = crypto.randomUUID()
+        const pay = () => request(path + '/transfer', { to: b.id, amount: '12.30', description: 'private' }, key)
+        expect((await pay()).status).toBe(200)
+        expect((await pay()).status).toBe(200)
+        const where = { subscription: { projectId: id } }
+        const rows = await db.operationDelivery.findMany({ where })
+        expect(rows).toHaveLength(1)
+        const sent: string[] = []
+        const send = async (target: string, text: string) => {
+            expect(target).toBe(recipient)
+            sent.push(text)
+        }
+        const worker = container.operationWorker
+        await Promise.all([worker.deliver(rows[0].id, send), worker.deliver(rows[0].id, send)])
+        expect(sent).toHaveLength(1)
+        expect(sent[0]).toContain('12.3')
+        expect(sent[0]).not.toContain('private')
+        const post = async () => {
+            const leg = await container.transferService.transferWithExternal(id, b.id, { type: 'expense', amount: '1' }, user)
+            return db.operationDelivery.findFirstOrThrow({ where: { transfer: { expenseId: leg.id } } })
+        }
+        const lost = await post()
+        await worker.deliver(lost.id, async () => { throw Error('timeout') })
+        expect(await db.operationDelivery.findUnique({ where: { id: lost.id } })).toMatchObject({ status: 'uncertain' })
+        const retry = await post()
+        await worker.deliver(retry.id, async () => {
+            throw new GrammyError('test', { ok: false, error_code: 429, description: 'test',
+                parameters: { retry_after: 70 } }, 'sendMessage', {})
+        })
+        const pending = await db.operationDelivery.findUniqueOrThrow({ where: { id: retry.id } })
+        expect(pending.status).toBe('pending')
+        expect(+pending.nextAttemptAt - +retry.createdAt).toBeGreaterThanOrEqual(69000)
+        const blocked = await post()
+        await worker.deliver(blocked.id, async () => {
+            throw new GrammyError('test', { ok: false, error_code: 403, description: 'blocked' }, 'sendMessage', {})
+        })
+        expect(await db.operationDelivery.findUnique({ where: { id: blocked.id } })).toMatchObject({ status: 'failed' })
+        const race = await post()
+        const run = async () => {
+            const child = Bun.spawn(['bun', 'tests/operation-worker-process.ts', String(race.id)], { stdout: 'pipe' })
+            expect(await child.exited).toBe(0)
+            return new Response(child.stdout).text()
+        }
+        const output = await Promise.all([run(), run()])
+        expect(output.join('').match(/ACCEPTED/g)).toHaveLength(1)
+        expect(await run()).not.toContain('ACCEPTED')
+        const stale = await post()
+        expect((await put(alerts, { version: 1, subscriptions: [] })).status).toBe(200)
+        await worker.deliver(stale.id, send)
+        expect(sent).toHaveLength(1)
+        const other = await fixture()
+        expect(await (await request('/project/' + other.id + '/operation-notifications')).json())
+            .toMatchObject({ data: { version: 0, subscriptions: [] } })
+        expect(await (await request(daily)).json()).toMatchObject({ data: { enabled: true, version: 1 } })
+    } finally {
+        await db.user.update({ where: { id: owner.id }, data: { telegramId: null } })
+    }
+}, 30000)
+
+test('F16 Telegram, favorites, cancellation, rollback and lost worker lease', async () => {
+    const { id, a, balance } = await fixture()
+    const recipient = String(owner.id + 90000000)
+    await db.user.update({ where: { id: owner.id }, data: { telegramId: recipient } })
+    try {
+        await container.operationAlerts.settings(owner.id, id, { version: 0, enabled: true })
+        const where = { subscription: { projectId: id } }
+        const { transactionServiveTg: bot } = await import('../modules/bot/entities/transaction/service')
+        await bot.moneyTransfer({ session: { user_id: owner.id, project_id: id, cashbox_id: a.id,
+            entityData: { type: 'income', amount: '20' } } } as Parameters<typeof bot.moneyTransfer>[0])
+        const favorite = await container.favorites.create(id, user, {
+            title: 'Coffee', type: 'expense', amount: '5', cashboxId: a.id
+        }, crypto.randomUUID())
+        const service = container.transferService
+        await service.applyFavorite(id, favorite.id, user, { version: favorite.version }, crypto.randomUUID())
+        const expense = await db.transaction.findFirstOrThrow({ where: { cashboxId: a.id, type: 'expense' } })
+        await service.cancelTransaction(expense.id, user, a.id, id)
+        expect(await db.operationDelivery.count({ where })).toBe(2)
+        const { OperationRepository } = await import('../modules/project/src/modules/operation-alerts/repository')
+        const failure = spyOn(OperationRepository.prototype, 'enqueue').mockImplementationOnce(() => { throw Error('enqueue') })
+        try {
+            await expect(service.transferWithExternal(id, a.id, { type: 'expense', amount: '10' }, user)).rejects.toThrow('enqueue')
+        } finally { failure.mockRestore() }
+        expect(await balance()).toBe('20')
+        expect(await db.transaction.count({ where: { cashboxId: a.id } })).toBe(3)
+        const [lost, pending] = await db.operationDelivery.findMany({ where })
+        await db.operationDelivery.update({ where: { id: lost.id }, data: { status: 'sending', leaseUntil: new Date(0) } })
+        await new OperationRepository(db).ready(new Date())
+        expect(await db.operationDelivery.findUnique({ where: { id: lost.id } })).toMatchObject({ status: 'uncertain' })
+        await db.user.update({ where: { id: owner.id }, data: { telegramId: null } })
+        await container.operationWorker.deliver(pending.id, async () => { throw Error('unexpected delivery') })
+        expect(await db.operationDelivery.findUnique({ where: { id: pending.id } })).toMatchObject({ status: 'skipped' })
+    } finally {
+        await db.user.update({ where: { id: owner.id }, data: { telegramId: null } })
+    }
+})
+
+test('F05 unknown linkage and archived destination prevent reuse', async () => {
+    const { id, a, b, path } = await fixture()
+    const service = container.transferService
+    await service.transferMoneyBetweenCashbox(id, a.id, { to: b.id, amount: '2' }, user)
+    const read = async () => (await request(path + '/')).json()
+    expect(await read()).toMatchObject({ data: [{ operationKind: 'transfer', canRepeat: true }] })
+    await db.cashbox.update({ where: { id: b.id }, data: { archivedAt: new Date() } })
+    expect(await read()).toMatchObject({ data: [{ canRepeat: false }] })
+    const foreign = await fixture()
+    const write = (type: 'income' | 'expense', cashboxId: number) =>
+        db.transaction.create({ data: { cashboxId, type, authorId: owner.id, amount: '1' } })
+    const expense = await write('expense', a.id)
+    const income = await write('income', foreign.a.id)
+    await db.transfer.create({ data: { expenseId: expense.id, incomeId: income.id } })
+    try {
+        expect(await read()).toMatchObject({ data: expect.arrayContaining([expect.objectContaining({
+            id: expense.id, operationKind: 'unknown', canRepeat: false, destinationCashboxId: null
+        })]) })
+    } finally {
+        await db.transfer.delete({ where: { expenseId: expense.id } })
+        await db.transaction.deleteMany({ where: { id: { in: [expense.id, income.id] } } })
+    }
+})
 
 test('Legacy numeric HTTP input and response envelopes', async () => {
     const { path, b } = await fixture()
@@ -234,6 +381,32 @@ test('T15 both accounts are monitored after transfer and reversal without an act
 })
 
 
+test('F13 stable five-page export with inclusive boundaries and primary tag', async () => {
+    const { id, a, path } = await fixture()
+    const tag = await db.transactionTag.create({ data: { projectId: id, title: 'Export' } })
+    const createdAt = new Date('2026-01-01T00:00:00Z')
+    const entry = { amount: 1, authorId: owner.id, cashboxId: a.id, type: 'expense' as const, createdAt }
+    await db.transaction.createMany({ data: [
+        ...Array.from({ length: 201 }, () => ({ ...entry, tagId: tag.id })),
+        entry, { ...entry, tagId: tag.id, createdAt: new Date(0) }
+    ] })
+    const time = createdAt.toISOString()
+    const url = path + '/?paged=true&limit=50&start=' + time + '&end=' + time + '&tag=' + tag.id
+    const ids = new Set<number>()
+    let cursor: string | null = null
+    for (let i = 0; i < 5; i++) {
+        const response = await request(url + (cursor ? '&cursor=' + cursor : ''))
+        expect(response.status).toBe(200)
+        const page = await response.json() as {data: {id:number}[], nextCursor:string|null}
+        expect(page.data.length).toBe(i === 4 ? 1 : 50)
+        page.data.forEach(row => ids.add(row.id))
+        cursor = page.nextCursor
+        if (i === 0) expect((await request(path + '/?cursor=' + cursor)).status).toBe(422)
+    }
+    expect(cursor).toBeNull()
+    expect(ids.size).toBe(201)
+})
+
 test('BF02 BF05 each leg links to its own compensation across history pages', async () => {
     const { id, a, b, path } = await fixture()
     const payments = container.transferService
@@ -241,6 +414,7 @@ test('BF02 BF05 each leg links to its own compensation across history pages', as
     const saved = await db.transaction.findUniqueOrThrow({ where: { id: income.id } })
     for (const suffix of ['/', '/?paged=true']) {
         expect(await (await request(path + suffix)).json()).toMatchObject({ data: [{
+            operationKind: 'income', amountExact: '25', canRepeat: true, sourceCashboxId: null, destinationCashboxId: a.id,
             id: income.id, createdAt: saved.createdAt.toISOString(), cancellationStatus: 'active',
             originalId: null, compensationId: null
         }] })
@@ -254,8 +428,8 @@ test('BF02 BF05 each leg links to its own compensation across history pages', as
         const url = '/project/' + id + '/cashbox/' + original.cashboxId + '/transaction/?paged=true'
         const history = await (await request(url)).json()
         expect(history).toMatchObject({ data: expect.arrayContaining([
-            expect.objectContaining({ id: original.id, cancellationStatus: 'cancelled', compensationId: inverse.id, originalId: null }),
-            expect.objectContaining({ id: inverse.id, cancellationStatus: 'compensation', originalId: original.id, compensationId: null })
+            expect.objectContaining({ id: original.id, canRepeat: false, operationKind: original.id === income.id ? 'income' : 'transfer', sourceCashboxId: original.id === income.id ? null : a.id, destinationCashboxId: original.id === income.id ? a.id : b.id, cancellationStatus: 'cancelled', compensationId: inverse.id, originalId: null }),
+            expect.objectContaining({ id: inverse.id, canRepeat: false, operationKind: 'compensation', cancellationStatus: 'compensation', originalId: original.id, compensationId: null })
         ]) })
     }
     const foreign = await fixture()

@@ -6,6 +6,11 @@ type ScheduleData = { enabled: boolean, recipient: string, localTime: string, zo
 export class SubscriptionRepository {
     constructor(private readonly db: PrismaClient) {}
 
+    async recipient(tx: Tx, userId: number) {
+        const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { telegramId: true } })
+        return user.telegramId
+    }
+
     get(userId: number, projectId: number, tx: Tx = this.db) {
         return tx.dailySubscription.findUnique({ where: { userId_projectId: { userId, projectId } } })
     }
