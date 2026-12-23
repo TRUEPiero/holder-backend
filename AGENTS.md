@@ -11,6 +11,23 @@
 - Если неоднозначность меняет бизнес-правило, публичный контракт или сохранность данных, уточни её до реализации. Обычные локальные решения принимай самостоятельно.
 - Исправляй причину проблемы минимальным связным изменением. Не добавляй попутные функции, масштабное форматирование, новые архитектурные слои или обновления зависимостей без необходимости.
 
+## SpannerCG
+
+- При вопросах о коде и перед изменением поведения приложения сначала вызывай MCP-инструмент `spannercg_explore` без отдельной просьбы пользователя. Всегда передавай `repo: "holder-backend"`, иначе сервер может выбрать другой проект.
+- В `query` укажи маршрут, обработчик, имя сервиса или путь к модулю. Проследи вызовы от HTTP или Telegram через `modules/` и `src/` до репозитория и Prisma. Найди затронутых потребителей и тесты в `tests/`.
+- Сверяй выводы с текущим кодом. Если MCP недоступен или граф неполный, используй `rg` и проверь регистрацию маршрутов, обработчиков и плагинов. Пустая выдача не доказывает, что код не используется.
+- После изменения индексируемых файлов пересобери SCIP и обнови индекс из корня `holder-backend`. При изменении схемы Prisma сначала выполни `bun run prisma:generate`. Для чтения и правок документации синхронизация не нужна.
+- Локальные инструменты установлены отдельно от зависимостей проекта. Если их нет, установи через `npm.cmd install --prefix "$env:LOCALAPPDATA\holder-scip" --ignore-scripts --no-audit --no-fund @sourcegraph/scip-typescript@0.6.2 node-win-x64@22.24.0`.
+- Выполни команды в PowerShell. Если сборка или синхронизация завершилась ошибкой, сообщи об этом. Сохрани последнее рабочее покрытие SCIP, не запускай обычный `sync` без артефакта.
+
+```powershell
+$toolsDir = "$env:LOCALAPPDATA\holder-scip\node_modules"
+& "$toolsDir\node-win-x64\bin\node.exe" "$toolsDir\@sourcegraph\scip-typescript\dist\src\main.js" index --output .spannercg/index.scip
+if ($LASTEXITCODE -ne 0) { throw 'SCIP indexing failed' }
+wsl.exe -d Ubuntu --cd /mnt/c/web-sftp/holder-backend -- bash -ic 'spannercg sync --scip .spannercg/index.scip'
+if ($LASTEXITCODE -ne 0) { throw 'SpannerCG sync failed' }
+```
+
 ## Архитектура
 
 Проект — модульный монолит на Bun, TypeScript, Elysia, Prisma с PostgreSQL, Redis и grammY.
