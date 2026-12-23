@@ -1,6 +1,7 @@
 import { test, expect } from 'bun:test'
 import { Amount, type Facts } from '../modules/assistant/facts'
-import { compareCategory, stability, habits, observations } from '../modules/assistant/observations'
+import { categoryChanges, compareCategory, stability, habits, observations } from '../modules/assistant/observations'
+import { compile } from '../modules/assistant/rules'
 import { assistantCalendar } from '../modules/assistant/periods'
 
 const period = assistantCalendar(new Date('2025-03-01'), 'UTC').week()
@@ -24,6 +25,15 @@ test('A01–A03 and A08 explain the same net movement', () => {
     expect(compareCategory(1, fact(9000, 10, 0, 3500), [fact(5000)]).withoutLargest).toBe('5500')
     expect(compareCategory(1, fact(9000), [fact(0, 0)]).growthPercent).toBeNull()
     expect(compareCategory(1, fact(9000), [{ ...fact(100), complete: false }]).codes).toEqual([])
+})
+
+test('A01 applies the project threshold to growth without changing the reported amount', () => {
+    const rules = compile({ overrides: { A01: { growthPercent: 33 } }, customRules: [] })
+    const history = [fact(10000), fact(10000), fact(10000)]
+    const [below] = categoryChanges(fact(13200), history, rules.comparison)
+    expect(below.delta).toBe('3200')
+    expect(below.codes).not.toContain('A01')
+    expect(categoryChanges(fact(13300), history, rules.comparison)[0].codes).toContain('A01')
 })
 
 test('A07 counts all calendar days including zeros', () => {

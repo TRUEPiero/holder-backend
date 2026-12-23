@@ -137,7 +137,7 @@ export class QuestionService {
                 const prefix = assistantCalendar(asOf, personal.zone).prefix()
                 const [current, ...history] = await this.facts.windows(tx, projectId, prefix.windows)
                 if (!current.complete || history.some(f => !f.complete)) return explain('needGrowth', 3)
-                const changes = categoryChanges(current, history)
+                const changes = categoryChanges(current, history, snapshot.rules.comparison)
                 if (!changes.length) return explain('noGrowth')
                 const other = changes.slice(3).reduce((n, c) => n.plus(c.delta ?? 0), new Amount(0))
                 return answer({ ...prefix, top: changes.slice(0, 3).map(named), other: other.toFixed() })

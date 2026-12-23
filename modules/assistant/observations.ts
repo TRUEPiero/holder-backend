@@ -61,7 +61,7 @@ export function compareCategory(id: number | null, current: Facts, history: Fact
     }
 }
 
-export function categoryChanges(current: Facts, history: Facts[], rules = thresholds) {
+export function categoryChanges(current: Facts, history: Facts[], rules: typeof thresholds) {
     const ids = new Set([current, ...history].flatMap(f => [...f.groups.keys()]))
     return [...ids].map(id => compareCategory(id, current, history, rules)).sort((a, b) =>
         new Amount(b.delta ?? 0).cmp(a.delta ?? 0) || (a.categoryId ?? Infinity) - (b.categoryId ?? Infinity))
