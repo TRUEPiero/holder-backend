@@ -53,6 +53,10 @@ test('settings-only editor, parallel edits and publication, expiry and immutable
             return db.assistantRulePreview.findFirstOrThrow({ where: { draftId: id }, orderBy: { expiresAt: 'desc' } })
         }
         const first = await check(draft.id, 2)
+        const safe = await send('/drafts', 'GET', undefined, editor)
+        expect(await safe.json()).toMatchObject({ data: [{ previewId: first.id, proofStatus: 'no_data' }] })
+        const manager = await send('/profiles', 'GET', undefined, editor)
+        expect(await manager.json()).toMatchObject({ ruleCatalog: { engineVersion: 1 } })
         expect(first.noData).toBe(true)
         const foreignCategory = await db.category.create({ data: { projectId: foreign.id, title: 'Private' } })
         const custom = {
@@ -69,18 +73,34 @@ test('settings-only editor, parallel edits and publication, expiry and immutable
         expect((await publish(draft.id, 2, first.id, 0)).status).toBe(409)
         const verified = await check(draft.id, 2)
         const another = await create()
-        const other = await check(another.id, 1)
-        const publishers = await Promise.all([publish(draft.id, 2, verified.id, 0), publish(another.id, 1, other.id, 0)])
+        expect((await send('/drafts/' + another.id, 'PATCH', update)).status).toBe(200)
+        const other = await check(another.id, 2)
+        const publishers = await Promise.all([publish(draft.id, 2, verified.id, 0), publish(another.id, 2, other.id, 0)])
         expect(publishers.map(r => r.status).sort()).toEqual([200, 409])
-        for (const version of [1, 2]) {
+        for (const version of [1, 0]) {
             const restored = await create(owner, version === 1 ? 0 : 1)
             const preview = await check(restored.id, 1)
             expect((await publish(restored.id, 1, preview.id, version)).status).toBe(200)
         }
         const where = { projectId: project.id }
         const versions = await db.assistantRuleVersion.findMany({ where, orderBy: { version: 'asc' } })
-        expect(versions.map(row => row.restoredFrom)).toEqual([null, 0, 1])
-        expect(versions[0].digest).toBe(versions[2].digest)
+        expect(versions.map(row => row.restoredFrom)).toEqual([null])
+        const profiles = await db.assistantRuleProfile.findMany({ where })
+        const customProfile = profiles.find(row => row.version === 1)
+        const system = profiles.find(row => row.id === 'system')
+        if (!customProfile || !system) throw new Error('Missing published or system profile')
+        for (let i = 0; i < 20; i++) {
+            const target = i % 2 ? customProfile : system
+            const activate = (expectedActiveRevision: number) => send('/profiles/' + target.id + '/activate','POST',{
+                expectedActiveRevision, confirmed: true, reason: 'switch', revision: target.revision, version: target.version
+            })
+            if (i === 2) expect((await activate(3)).status).toBe(409)
+            expect((await activate(i+3)).status).toBe(200)
+        }
+        expect(await db.assistantRuleVersion.count({ where })).toBe(1)
+        expect((await send('/profiles?archived=false','GET')).status).toBe(200)
+        expect((await send('/history','GET')).status).toBe(200)
+        expect((await send('/drafts','GET',undefined,editor)).status).toBe(200)
         const historical = new Date('2023-01-01')
         await db.project.update({ where: { id: project.id }, data: { createdAt: historical } })
         const account = await db.cashbox.create({ data: {
@@ -141,7 +161,7 @@ test('settings-only editor, parallel edits and publication, expiry and immutable
         expect(await db.transaction.count({ where: { cashboxId: account.id } })).toBe(102)
         expect(await db.assistantProjectPreference.count({ where })).toBe(0)
         const actor = await container.userService.getById(owner.id)
-        expect(await container.assistantRules.read(actor, project.id, 'active')).toMatchObject({ version: 3 })
+        expect(await container.assistantRules.read(actor, project.id, 'active')).toMatchObject({ version: 1 })
     } finally {
         await db.$transaction(async tx => {
             const ids = [owner.id, editor.id]

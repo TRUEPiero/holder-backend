@@ -3,21 +3,13 @@ import { NotFoundError } from '@common/errors'
 import { conflict, digest } from './commands'
 import { json, type Tx } from './runs'
 import { day } from '../periods'
-import { defaults, type Rules } from '../rules'
+import { ProfileRepository, title } from './profiles'
+import { initializeProfiles, normalizedRules, system } from './profile-import'
+import type { AssistantRuleSet } from '@prisma/client'
 
-export class RuleRepository {
-    async version(tx: Tx, projectId: number, version: number) {
-        if (version === 0) return { version, payload: defaults, engineVersion: 1 }
-        const row = await tx.assistantRuleVersion.findUnique({ where: { projectId_version: { projectId, version } } })
-        if (!row) throw new NotFoundError('RULE_VERSION')
-        if (row.engineVersion !== 1) throw conflict()
-        return row
-    }
-
-    async active(tx: Tx, projectId: number) {
-        const set = await tx.assistantRuleSet.findUnique({ where: { projectId } })
-        const { version, payload, engineVersion } = await this.version(tx, projectId, set?.activeVersion ?? 0)
-        return { version, payload, engineVersion }
+export class RuleRepository extends ProfileRepository {
+    initialize(tx: Tx, projectId: number) {
+        return initializeProfiles(tx,projectId)
     }
 
     async versions(tx: Tx, projectId: number, cursor?: string) {
@@ -31,13 +23,6 @@ export class RuleRepository {
         return { data: rows.slice(0, 20), nextCursor }
     }
 
-    async validate(tx: Tx, projectId: number, rules: Rules) {
-        const ids = [...new Set(rules.custom.flatMap(rule => rule.categoryIds))]
-        if (!ids.length) return
-        const count = await tx.category.count({ where: { projectId, id: { in: ids }, archivedAt: null } })
-        if (count !== ids.length) throw new NotFoundError('CATEGORY')
-    }
-
     async draft(tx: Tx, projectId: number, id: string, now: Date) {
         const row = await tx.assistantRuleDraft.findFirst({
             where: { id, projectId, updatedAt: { gt: new Date(+now - 30 * day) } }
@@ -47,23 +32,29 @@ export class RuleRepository {
         return row
     }
 
-    async create(tx: Tx, projectId: number, editorId: number, restoredFrom?: number) {
-        const parent = await tx.assistantRuleSet.upsert({ where: { projectId }, create: { projectId }, update: {} })
-        const source = await this.version(tx, projectId, restoredFrom ?? parent.activeVersion)
-        if (!source.payload || typeof source.payload !== 'object') throw conflict()
+    async create(tx: Tx, set: AssistantRuleSet, editorId: number, input: {
+        restoredFrom?: number, name?: string, profileId?: string
+    }) {
+        const { projectId } = set
+        const profile = await this.profile(tx,projectId,input.profileId ?? set.activeProfileId)
+        if (profile.archived || input.profileId === system) throw conflict()
+        const source = await this.version(tx,projectId,input.restoredFrom ?? profile.version)
+        if (!source.payload || typeof source.payload !== 'object' || source.engineVersion !== 1) throw conflict()
         return tx.assistantRuleDraft.create({ data: {
-            projectId, editorId, restoredFrom, engineVersion: 1, baseVersion: parent.activeVersion, payload: json(source.payload)
+            projectId, editorId, restoredFrom: input.restoredFrom, engineVersion: 1, baseVersion: profile.version,
+            payload: json(source.payload), profileId: profile.id, name: title(input.name ?? profile.name),
+            legacy: !input.profileId, profileRevision: profile.revision, activeRevision: set.revision
         } })
     }
 
-    async edit(tx: Tx, draft: AssistantRuleDraft, editorId: number, payload?: object) {
+    async edit(tx: Tx, draft: AssistantRuleDraft, editorId: number, payload?: object, name?: string) {
         const where = { id: draft.id, projectId: draft.projectId, revision: draft.revision }
         if (!payload) {
             await tx.assistantRuleDraft.delete({ where })
             return { deleted: true }
         }
         await tx.assistantRulePreview.deleteMany({ where: { draftId: draft.id } })
-        return tx.assistantRuleDraft.update({ where, data: { payload: json(payload), editorId, revision: { increment: 1 } } })
+        return tx.assistantRuleDraft.update({ where, data: { name: name === undefined ? undefined : title(name), payload: json(payload), editorId, revision: { increment: 1 } } })
     }
 
     preview(tx: Tx, draft: AssistantRuleDraft, zone: string, from: Date, to: Date, noData: boolean, now: Date) {
@@ -73,28 +64,41 @@ export class RuleRepository {
         } })
     }
 
-    async publish(tx: Tx, draft: AssistantRuleDraft, authorId: number,
-        input: { previewId: string, expectedActiveVersion: number, acknowledgeNoData?: boolean, reason: string }, now: Date) {
+    async publish(tx: Tx, set: AssistantRuleSet, draft: AssistantRuleDraft, authorId: number,
+        input: { profileRevision?: number, expectedActiveRevision?: number, previewId: string, expectedActiveVersion: number, acknowledgeNoData?: boolean, reason: string }, now: Date) {
         const { projectId, baseVersion, payload, restoredFrom, engineVersion } = draft
         const hash = digest(JSON.stringify(payload))
         const preview = await tx.assistantRulePreview.findFirst({ where: {
             id: input.previewId, draftId: draft.id, revision: draft.revision, expiresAt: { gt: now }, digest: hash
         } })
-        if (!preview || (preview.noData && !input.acknowledgeNoData) || input.expectedActiveVersion !== baseVersion ||
+        if (!preview || (preview.noData && !input.acknowledgeNoData) || input.expectedActiveVersion !== set.activeVersion ||
             !payload || typeof payload !== 'object') throw conflict()
-        const version = baseVersion + 1
-        const updated = await tx.assistantRuleSet.updateMany({
-            where: { projectId, activeVersion: baseVersion }, data: { activeVersion: version, revision: { increment: 1 } }
+        if (!input.reason.trim() || !draft.legacy && (input.profileRevision !== draft.profileRevision ||
+            input.expectedActiveRevision !== set.revision)) throw conflict()
+        const normalized = normalizedRules(payload)
+        const fingerprint = digest(normalized)
+        const match = await tx.assistantRuleContent.findUnique({
+            where: { projectId_engineVersion_fingerprint: { projectId, engineVersion, fingerprint } }
         })
-        if (!updated.count) throw conflict()
-        const published = await tx.assistantRuleVersion.create({ data: {
-            projectId, authorId, version, digest: hash, restoredFrom, engineVersion, payload: json(payload), reason: input.reason
-        } })
-        await tx.assistantProjectPreference.updateMany({
-            where: { projectId }, data: { ruleVersion: version, revision: { increment: 1 }, lastFullAt: null, nextRunAt: now }
-        })
-        await tx.assistantRuleDraft.delete({ where: { id: draft.id } })
-        return published
+        const version = match?.version ?? set.lastVersion + 1
+        if (match) {
+            if (normalizedRules((await this.version(tx,projectId,version)).payload) !== normalized) throw conflict()
+        } else {
+            await tx.assistantRuleSet.update({ where: { projectId }, data: { lastVersion: version } })
+            await tx.assistantRuleVersion.create({ data: {
+                projectId, authorId, version, digest: hash, restoredFrom, engineVersion, payload: json(payload), reason: input.reason
+            } })
+            await tx.assistantRuleContent.create({ data: { projectId, engineVersion, fingerprint, version } })
+        }
+        let profile = await this.profile(tx,projectId,draft.profileId)
+        let action = 'publish'
+        if (profile.id === system && version !== 0) {
+            profile = await this.createProfile(tx,projectId,authorId,'Версия ' + version + ' · ' + draft.id.slice(0,8),version)
+            action = 'activate'
+        }
+        const outcome = match ? 'reused' : 'created'
+        const result = await this.apply(tx,set,profile,authorId,version,action,input.reason,outcome)
+        await tx.assistantRuleDraft.delete({ where: { id: draft.id, projectId } })
+        return { ...result, outcome: result.outcome === 'activated' ? outcome : result.outcome }
     }
-
 }

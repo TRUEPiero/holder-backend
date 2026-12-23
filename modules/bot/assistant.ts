@@ -125,7 +125,7 @@ async function screen(ctx: BotContext, action: string, question?: string) {
             }
         } else if (action === 'rules') {
             const active = await container.assistantRules.read(actor, projectId, 'active')
-            if (!('version' in active)) throw new Error('Missing rules')
+            if (!('version' in active) || !('payload' in active)) throw new Error('Missing rules')
             const rules = compile(active.payload)
             lines.push(label('rules') + ' v' + active.version)
             for (const code of rules.enabled) {

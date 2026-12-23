@@ -19,10 +19,10 @@ SQL
 
 assistant_snapshot() {
     psql -XAt -v ON_ERROR_STOP=1 -d "$1" <<'SQL'
-SELECT * FROM assistant_rule_set ORDER BY "projectId";
+SELECT "projectId", "activeVersion", revision FROM assistant_rule_set ORDER BY "projectId";
 SELECT * FROM assistant_rule_version ORDER BY "projectId", version;
-SELECT * FROM assistant_rule_draft ORDER BY id;
-SELECT * FROM assistant_rule_preview ORDER BY id;
+SELECT id, "projectId", "editorId", revision, "baseVersion", "engineVersion", "restoredFrom", payload, "updatedAt" FROM assistant_rule_draft ORDER BY id;
+SELECT * FROM assistant_rule_preview WHERE id <> 'restore' ORDER BY id;
 SQL
 }
 
@@ -42,9 +42,9 @@ restore)
 SELECT id, owner_id FROM project WHERE id NOT IN (SELECT "projectId" FROM assistant_rule_set) ORDER BY id LIMIT 1 \gset
 INSERT INTO assistant_rule_set VALUES (:id, 1, 1);
 INSERT INTO assistant_rule_version ("projectId", version, "engineVersion", "authorId", payload, reason, digest)
-VALUES (:id, 1, 1, :owner_id, '{}', 'restore', 'fixture');
+VALUES (:id, 1, 1, :owner_id, '{"overrides":{"A01":{"enabled":false}},"customRules":[]}', 'restore', 'fixture');
 INSERT INTO assistant_rule_draft (id, "projectId", "editorId", "baseVersion", "engineVersion", payload, "updatedAt")
-VALUES ('restore', :id, :owner_id, 1, 1, '{}', now());
+VALUES ('restore', :id, :owner_id, 1, 1, '{"overrides":{},"customRules":[]}', now());
 INSERT INTO assistant_rule_preview VALUES ('restore', 'restore', 1, 'fixture', 'UTC', now()-interval '1 day', now(), false, now()+interval '10 minutes');
 SQL
     psql -XAt -v ON_ERROR_STOP=1 -d holder_test -c 'SELECT * FROM operation_delivery ORDER BY id' > /tmp/operations-before

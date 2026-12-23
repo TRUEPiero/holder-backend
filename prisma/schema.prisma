@@ -1084,9 +1084,56 @@ model AssistantRuleSet {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   activeVersion Int @default(0)
   revision Int @default(0)
+  activeProfileId String @default("system")
+  lastVersion Int @default(0)
+  profiles AssistantRuleProfile[]
+  contents AssistantRuleContent[]
   drafts AssistantRuleDraft[]
   versions AssistantRuleVersion[]
   @@map("assistant_rule_set")
+}
+
+model AssistantRuleProfile {
+  projectId Int
+  parent AssistantRuleSet @relation(fields: [projectId], references: [projectId], onDelete: Cascade)
+  id String @default(uuid())
+  name String
+  normalized String
+  version Int
+  revision Int @default(1)
+  archived Boolean @default(false)
+  updatedAt DateTime @updatedAt
+  events AssistantRuleEvent[]
+  @@id([projectId, id])
+  @@unique([projectId, normalized])
+  @@index([projectId, archived, updatedAt, id])
+  @@map("assistant_rule_profile")
+}
+
+model AssistantRuleContent {
+  projectId Int
+  parent AssistantRuleSet @relation(fields: [projectId], references: [projectId], onDelete: Cascade)
+  engineVersion Int
+  fingerprint String
+  version Int
+  @@id([projectId, engineVersion, fingerprint])
+  @@map("assistant_rule_content")
+}
+
+model AssistantRuleEvent {
+  id String @id @default(uuid())
+  projectId Int
+  profileId String
+  profile AssistantRuleProfile @relation(fields: [projectId, profileId], references: [projectId, id], onDelete: Cascade)
+  authorId Int
+  action String
+  fromVersion Int
+  version Int
+  reason String
+  createdAt DateTime @default(now())
+  @@index([projectId, createdAt, id])
+  @@index([projectId, profileId, version])
+  @@map("assistant_rule_event")
 }
 
 model AssistantRuleDraft {
@@ -1100,7 +1147,13 @@ model AssistantRuleDraft {
   restoredFrom Int?
   payload Json
   updatedAt DateTime @updatedAt
+  profileId String @default("system")
+  name String @default("Черновик")
+  profileRevision Int @default(0)
+  activeRevision Int @default(0)
+  legacy Boolean @default(true)
   previews AssistantRulePreview[]
+  @@index([projectId, updatedAt, id])
   @@index([updatedAt])
   @@index([projectId, editorId])
   @@map("assistant_rule_draft")

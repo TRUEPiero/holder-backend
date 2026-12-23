@@ -1,3 +1,4 @@
+import type { Page, ProfileCommand, Rebase } from './repositories/profiles'
 import type { Transactions } from '../../src/repositories/transactions'
 import type { UserEntity } from '../user/src/modules/user/entities/User'
 import type { ProjectService } from '../project/src/modules/project/services'
@@ -18,10 +19,11 @@ import type { Facts } from './facts'
 
 type Window = { revision: number, from: string, to: string, zone: string }
 type Publication = { revision: number, previewId: string, expectedActiveVersion: number,
-    reason: string, acknowledgeNoData?: boolean }
+    profileRevision?: number, expectedActiveRevision?: number, reason: string, acknowledgeNoData?: boolean }
 export type Command =
-    | { action: 'create', restoredFrom?: number }
-    | { action: 'edit', id: string, revision: number, payload: object }
+    | ProfileCommand | Rebase
+    | { action: 'create', restoredFrom?: number, profileId?: string, name?: string }
+    | { action: 'edit', id: string, revision: number, payload: object, name?: string }
     | { action: 'remove', id: string, revision: number }
     | ({ action: 'preview', id: string } & Window)
     | ({ action: 'publish', id: string } & Publication)
@@ -57,6 +59,17 @@ export class RuleService {
         private readonly facts: FactsRepository, private readonly commands: CommandRepository,
         private readonly signals: SignalRepository) {}
 
+    async list(actor: UserEntity, projectId: number, kind: string, query: Page) {
+        await this.projects.authorize(projectId,actor,'settings:update')
+        return this.transactions.run(async tx => {
+            await this.access.manageRules(tx,actor,projectId)
+            const page = await this.repo.list(tx, projectId, kind, query)
+            if (kind !== 'profiles') return page
+            // The editor needs the parameter ranges even when financial previews are forbidden.
+            return { ...page, ruleCatalog: { catalog, metrics, operators, templates, engineVersion: 1 } }
+        }, { isolationLevel: 'RepeatableRead' })
+    }
+
     async read(actor: UserEntity, projectId: number, action: string, id?: string) {
         const publicView = action === 'active' || action === 'catalog'
         if (!publicView) await this.projects.authorize(projectId, actor, 'settings:update')
@@ -65,6 +78,8 @@ export class RuleService {
             else await this.access.manageRules(tx, actor, projectId)
             if (action === 'catalog') return { catalog, metrics, operators, templates, engineVersion: 1 }
             if (action === 'active') return this.repo.active(tx, projectId)
+            if (action === 'profile') return this.repo.detail(tx,projectId,id ?? '')
+            if (action === 'merge') return this.repo.comparison(tx,await this.repo.draft(tx,projectId,id ?? '',new Date()))
             if (action === 'versions') return this.repo.versions(tx, projectId, id)
             if (action === 'version') return this.repo.version(tx, projectId, Number(id))
             return this.repo.draft(tx, projectId, id ?? '', new Date())
@@ -79,15 +94,22 @@ export class RuleService {
             await this.access.manageRules(tx, actor, projectId)
             if (input.action === 'preview') await this.access.authorize(tx, actor, { projectId })
             return this.commands.execute(tx, { userId, projectId }, 'rules/' + input.action, token, input, now, async () => {
-                if (input.action === 'create') return this.repo.create(tx, projectId, userId, input.restoredFrom)
+                const set = await this.repo.initialize(tx,projectId)
+                if (input.action === 'create') return this.repo.create(tx,set,userId,input)
+                if (!('id' in input)) return this.repo.manage(tx,set,userId,input)
                 const draft = await this.repo.draft(tx, projectId, input.id, now)
                 if (draft.revision !== input.revision) throw conflict()
                 if (input.action === 'remove') return this.repo.edit(tx, draft, userId)
+                const profile = await this.repo.profile(tx,projectId,draft.profileId)
+                if (profile.archived) throw conflict()
+                if (input.action === 'rebase') return this.repo.rebase(tx,draft,userId,input)
                 const rules = compile(input.action === 'edit' ? input.payload : draft.payload)
                 await this.repo.validate(tx, projectId, rules)
-                if (input.action === 'edit') return this.repo.edit(tx, draft, userId, input.payload)
-                if (input.action === 'publish') return this.repo.publish(tx, draft, userId, input, now)
-                const active = await this.repo.active(tx, projectId)
+                if (input.action === 'edit') return this.repo.edit(tx, draft, userId, input.payload, input.name)
+                if (profile.revision !== draft.profileRevision || draft.activeRevision !== set.revision ||
+                    draft.legacy && profile.id !== set.activeProfileId) throw conflict()
+                if (input.action === 'publish') return this.repo.publish(tx, set, draft, userId, input, now)
+                const active = await this.repo.version(tx, projectId, profile.version)
                 if (draft.baseVersion !== active.version) throw conflict()
                 const preview = await this.preview(tx, projectId, input, now, compile(active.payload), rules)
                 const record = await this.repo.preview(tx, draft, input.zone, preview.from, preview.to, preview.noData, now)
